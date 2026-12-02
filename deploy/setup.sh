@@ -36,9 +36,12 @@ if [ ! -f /etc/homeboard/env ]; then
 STM_API_KEY=
 # Optional overrides (defaults shown):
 # STOP_IDS=52886,52887
-# BIXI_STATION_IDS=
 # LATITUDE=45.4836
 # LONGITUDE=-73.5590
+# Home first, work last:
+# BIXI_STATION_IDS=486,889
+# Google Calendar secret iCal address(es), comma separated:
+# GCAL_ICS_URLS=
 ENV
 fi
 chmod 640 /etc/homeboard/env && chown root:homeboard /etc/homeboard/env

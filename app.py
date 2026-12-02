@@ -26,6 +26,8 @@ import yaml
 from flask import Flask, jsonify, send_from_directory
 from flask_compress import Compress
 
+import extras
+
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("homeboard")
@@ -109,8 +111,12 @@ def load_config() -> Dict:
     if os.environ.get("LONGITUDE"):
         location["lon"] = float(os.environ["LONGITUDE"])
 
+    if _split_env("GCAL_ICS_URLS"):
+        config["calendar_urls"] = _split_env("GCAL_ICS_URLS")
+    config.setdefault("calendar_urls", [])
+
     transit.setdefault("stop_ids", ["52886", "52887"])
-    bixi.setdefault("station_ids", [])
+    bixi.setdefault("station_ids", ["486", "889"])  # what the Render deployment used
     config.setdefault("refresh_interval", 30)
 
     panels = json.loads(json.dumps(DEFAULT_PANELS))  # deep copy
@@ -123,9 +129,9 @@ def load_config() -> Dict:
 
 CONFIG = load_config()
 # Never log the API key.
-logger.info("Location %s, transit stops %s, BIXI stations %s, STM key %s",
+logger.info("Location %s, transit stops %s, BIXI stations %s, STM key %s, calendars %d",
             CONFIG["location"], CONFIG["transit"]["stop_ids"], CONFIG["bixi"]["station_ids"],
-            "set" if CONFIG["transit"].get("api_key") else "MISSING")
+            "set" if CONFIG["transit"].get("api_key") else "MISSING", len(CONFIG["calendar_urls"]))
 
 HTTP = requests.Session()
 HTTP.headers["User-Agent"] = "homeboard/2 (personal departure board)"
@@ -393,7 +399,7 @@ def fetch_weather() -> Optional[Dict]:
         "latitude": loc["lat"], "longitude": loc["lon"], "timezone": "America/Montreal", "forecast_days": 2,
         "current": "temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,"
                    "wind_speed_10m,wind_direction_10m,precipitation",
-        "hourly": "temperature_2m,precipitation_probability",
+        "hourly": "temperature_2m,precipitation_probability,apparent_temperature,weather_code",
         "daily": "sunrise,sunset",
     }
     try:
@@ -412,7 +418,14 @@ def fetch_weather() -> Optional[Dict]:
         daily = data.get("daily", {})
         hm = lambda s: s[11:16] if s else "N/A"  # noqa: E731
         units = data.get("current_units", {})
+        feels_h = hourly.get("apparent_temperature", [])
+        codes_h = hourly.get("weather_code", [])
+        hours = [{"time": datetime.fromisoformat(t).replace(tzinfo=TZ),
+                  "feels_like": feels_h[k] if k < len(feels_h) else None,
+                  "pop": pops[k] if k < len(pops) else None,
+                  "code": codes_h[k] if k < len(codes_h) else None} for k, t in enumerate(times)]
         return {
+            "_hourly": hours,  # used server-side (toddler outfit), stripped before sending
             "temperature": cur["temperature_2m"],
             "feels_like": cur.get("apparent_temperature"),
             "condition": WEATHER_CODES.get(cur.get("weather_code"), "Unknown"),
@@ -465,7 +478,7 @@ def get_weather() -> Optional[Dict]:
     weather = cached("weather", 300, fetch_weather)
     if weather is None:
         return None
-    weather = dict(weather)
+    weather = {k: v for k, v in weather.items() if k != "_hourly"}
     aqi = cached("aqi", 900, fetch_aqi)
     if aqi:
         weather["aqi"] = aqi
@@ -476,7 +489,49 @@ def get_weather() -> Optional[Dict]:
 # Routes
 # ----------------------------------------------------------------------------------------------------
 
-_pool = ThreadPoolExecutor(max_workers=4)
+def get_metro():
+    return cached("metro", 60, lambda: extras.fetch_metro_status(HTTP, CONFIG["transit"].get("api_key")))
+
+
+def get_calendar():
+    return cached("calendar", 300, lambda: extras.fetch_calendar(HTTP, CONFIG["calendar_urls"]))
+
+
+def compute_pickups():
+    loc = CONFIG["location"]
+    layers = extras.load_collection_geojsons(HTTP, os.path.join(DATA_DIR, "collectes"))
+    return extras.pickups_for(layers, loc["lat"], loc["lon"], datetime.now(TZ).date()) if layers else None
+
+
+def get_pickups():
+    # Keyed by date so "Today"/"Tomorrow" roll over at midnight.
+    return cached(f"pickups_{datetime.now(TZ).date()}", 6 * 3600, compute_pickups)
+
+
+def build_today(weather_full: Optional[Dict], bixi: Optional[List[Dict]], metro, calendar, pickups) -> Dict:
+    stations = bixi or []
+    first, last = (stations[0], stations[-1]) if stations else (None, None)
+    w = {k: v for k, v in (weather_full or {}).items() if k != "_hourly"}
+
+    def safe(fn, *args):  # one card failing must never take the board down
+        try:
+            return fn(*args)
+        except Exception as e:
+            logger.exception("Today card %s failed: %s", getattr(fn, "__name__", fn), e)
+            return None
+
+    hourly = (weather_full or {}).get("_hourly") or []
+    return {
+        "metro": metro,
+        "bike": {"to_work": safe(extras.bike_advice, w, first, last),
+                 "to_home": safe(extras.bike_advice, w, last, first)},
+        "outfit": safe(extras.toddler_outfit, hourly, datetime.now(TZ)) if hourly else None,
+        "calendar": calendar,
+        "pickups": pickups,
+    }
+
+
+_pool = ThreadPoolExecutor(max_workers=8)
 
 
 def build_dashboard() -> Dict:
@@ -484,7 +539,16 @@ def build_dashboard() -> Dict:
     f_feed = _pool.submit(get_stm_feed)
     f_bixi = _pool.submit(bixi_stations, CONFIG["bixi"]["station_ids"])
     f_weather = _pool.submit(get_weather)
+    f_metro = _pool.submit(get_metro)
+    f_cal = _pool.submit(get_calendar)
+    f_pick = _pool.submit(get_pickups)
     feed, bixi, weather = f_feed.result(), f_bixi.result(), f_weather.result()
+    metro, calendar = f_metro.result(), f_cal.result()
+    try:  # the first run downloads the city's collection maps; don't hold the board for it
+        pickups = f_pick.result(timeout=5)
+    except Exception:
+        pickups = None
+    weather_full = _cache.get("weather", (0, None))[1]
     now = time.time()
     dep = lambda name: departures_for(feed, panels[name], now)  # noqa: E731
     return {
@@ -493,7 +557,11 @@ def build_dashboard() -> Dict:
         "workHome": {"bus1": dep("bus1"), "bus2": dep("bus2")},
         "bixi": {"stations": bixi or []},
         "weather": weather or {},
+        "today": build_today(weather_full, bixi, metro, calendar, pickups),
         "sources": {
+            "metro": "no_key" if not CONFIG["transit"].get("api_key") else ("ok" if metro is not None else "error"),
+            "calendar": "off" if not CONFIG["calendar_urls"] else ("ok" if calendar is not None else "error"),
+            "pickups": "ok" if pickups is not None else "error",
             "stm": "no_key" if not CONFIG["transit"].get("api_key") else ("ok" if feed is not None else "error"),
             "bixi": "ok" if bixi is not None else "error",
             "weather": "ok" if weather is not None else "error",
