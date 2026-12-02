@@ -1,0 +1,3 @@
+# Deploy this repo to the server whenever main changes (autodeploy, from smallweb-discovery/docs/AUTODEPLOY.md).
+NAME=homeboard
+HOOK=deploy/autodeploy-hook.sh
