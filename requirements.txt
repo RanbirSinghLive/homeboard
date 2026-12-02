@@ -1,9 +1,7 @@
-Flask==3.0.0
-flask-cors==4.0.0
-flask-compress==1.14
-requests==2.31.0
-PyYAML==6.0.1
+Flask>=3.0,<4
+flask-compress>=1.14
+requests>=2.32
+PyYAML>=6.0
 protobuf>=4.0.0
 gtfs-realtime-bindings>=1.0.0
-gunicorn>=21.2.0
-
+gunicorn>=22.0

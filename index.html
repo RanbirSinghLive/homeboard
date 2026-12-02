@@ -337,6 +337,33 @@
             color: #ff9800;
         }
 
+        .stale-banner {
+            display: none;
+            background: #fff3e0;
+            color: #8a4b00;
+            border: 2px solid #ff9800;
+            border-radius: 8px;
+            padding: 10px 14px;
+            margin-bottom: 15px;
+            font-weight: 600;
+        }
+
+        .stale-banner.show {
+            display: block;
+        }
+
+        .empty {
+            color: #666;
+            padding: 10px;
+            background: #f9f9f9;
+            border-radius: 8px;
+        }
+
+        .ebike-note {
+            font-size: 0.8rem;
+            color: #666;
+        }
+
         .loading {
             text-align: center;
             padding: 40px;
@@ -569,6 +596,8 @@
         </div>
     </div>
 
+    <div class="stale-banner" id="staleBanner"></div>
+
     <div class="tab-navigation">
         <button class="tab-button active" data-tab="home-work">Home → Work</button>
         <button class="tab-button" data-tab="work-home">Work → Home</button>
@@ -604,6 +633,22 @@
 
         let refreshTimer = null;
         let cachedData = null;
+        let lastSuccess = 0;          // Date.now() of the last good fetch
+        let clockOffsetMs = 0;        // server clock - device clock (cheap tablets drift)
+
+        function esc(v) {
+            return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        }
+
+        // Minutes until a departure, worked out now rather than when the server answered,
+        // so the countdown keeps moving between refreshes and cached data never shows old numbers.
+        function minutesUntil(dep) {
+            if (dep.arrival_epoch) {
+                const nowS = (Date.now() + clockOffsetMs) / 1000;
+                return Math.max(0, Math.floor((dep.arrival_epoch - nowS) / 60));
+            }
+            return dep.arrival_minutes || 0;
+        }
 
         // Update current time display
         function updateCurrentTime() {
@@ -632,7 +677,7 @@
         // Generate styled route badge
         function getRouteBadge(routeNumber) {
             if (!routeNumber) return '<span class="route-badge">N/A</span>';
-            const route = String(routeNumber).trim();
+            const route = esc(String(routeNumber).trim());
             const routeClass = `route-${route}`;
             return `<span class="route-badge ${routeClass}">${route}</span>`;
         }
@@ -666,24 +711,32 @@
         }
 
         // Render transit departures
-        function renderTransit(departures) {
-            if (!departures || departures.length === 0) {
-                return '<div class="error">No transit departures available</div>';
+        function renderTransit(departures, status) {
+            if (status === 'no_key') {
+                return '<div class="error">STM API key not set on the server (STM_API_KEY)</div>';
+            }
+            if (status === 'error') {
+                return '<div class="error">STM live feed unavailable right now</div>';
+            }
+            departures = (departures || []).filter(d =>
+                !d.arrival_epoch || d.arrival_epoch * 1000 > Date.now() + clockOffsetMs - 30000);
+            if (departures.length === 0) {
+                return '<div class="empty">No departures in the next hour</div>';
             }
 
             const items = departures.map(dep => {
-                const minutes = dep.arrival_minutes || 0;
+                const minutes = minutesUntil(dep);
                 const urgencyClass = getUrgencyClass(minutes);
                 const etaStatusClass = getEtaStatusClass(dep);
-                const stopTag = dep.stop_name ? `<span class="stop-tag">${dep.stop_name}</span>` : '';
+                const stopTag = dep.stop_name ? `<span class="stop-tag">${esc(dep.stop_name)}</span>` : '';
                 return `
                     <li class="transit-item ${urgencyClass}">
                         <div class="transit-route">${getRouteBadge(dep.route_number)}</div>
                         <div class="transit-details">
-                            ${dep.direction && dep.direction !== 'Unknown Direction' ? `<div class="transit-stop">${dep.direction}</div>` : ''}
+                            ${dep.direction && dep.direction !== 'Unknown Direction' ? `<div class="transit-stop">${esc(dep.direction)}</div>` : ''}
                             ${stopTag}
                         </div>
-                        <div class="transit-time ${etaStatusClass}">${formatMinutes(minutes)}</div>
+                        <div class="transit-time ${etaStatusClass}" title="${esc(dep.arrival_time)}">${formatMinutes(minutes)}</div>
                     </li>
                 `;
             }).join('');
@@ -692,16 +745,21 @@
         }
 
         // Render BIXI stations
-        function renderBixi(stations) {
+        function renderBixi(stations, status) {
+            if (status === 'error') {
+                return '<div class="error">BIXI feed unavailable right now</div>';
+            }
             if (!stations || stations.length === 0) {
-                return '<div class="error">No BIXI stations available</div>';
+                return '<div class="empty">No BIXI stations configured (BIXI_STATION_IDS)</div>';
             }
 
             const items = stations.map(station => {
                 return `
                     <li class="bixi-item">
                         <div>
-                            <div class="bixi-name">${station.name || `Station ${station.station_id}`}</div>
+                            <div class="bixi-name">${esc(station.name || `Station ${station.station_id}`)}</div>
+                            ${station.ebikes_available ? `<div class="ebike-note">⚡ ${station.ebikes_available} e-bike${station.ebikes_available === 1 ? '' : 's'}</div>` : ''}
+                            ${station.is_renting === false ? '<div class="ebike-note">Not renting</div>' : ''}
                         </div>
                         <div class="bixi-stats">
                             <div class="bixi-stat">
@@ -730,8 +788,8 @@
             let aqiDisplay = '';
             if (weather.aqi && weather.aqi.value !== undefined) {
                 let aqiClass = 'good';
-                if (weather.aqi.value > 100) aqiClass = 'moderate';
-                if (weather.aqi.value > 150) aqiClass = 'unhealthy';
+                if (weather.aqi.value > 50) aqiClass = 'moderate';
+                if (weather.aqi.value > 100) aqiClass = 'unhealthy';
                 
                 aqiDisplay = `
                     <div class="weather-detail">
@@ -770,7 +828,7 @@
                         <div class="weather-detail-value">${Math.round(weather.wind_speed || 0)} ${weather.units?.wind_speed || 'km/h'}</div>
                     </div>
                     <div class="weather-detail">
-                        <div class="weather-detail-label">🌧️ Precipitation</div>
+                        <div class="weather-detail-label">🌧️ Precip. next 3 h</div>
                         <div class="weather-detail-value">${weather.precipitation_probability || 0}%</div>
                     </div>
                     <div class="weather-detail">
@@ -819,20 +877,20 @@
             const dashboardWorkHome = document.getElementById('dashboard-work-home');
             const lastUpdated = document.getElementById('lastUpdated');
 
-            // Update last updated time
-            const now = new Date();
-            lastUpdated.textContent = `Last updated: ${now.toLocaleTimeString()}`;
+            const src = data.sources || {};
+            const updated = data.last_updated ? new Date(data.last_updated) : new Date();
+            lastUpdated.textContent = `Updated ${updated.toLocaleTimeString('en-CA', {hour: '2-digit', minute: '2-digit', hour12: false})}`;
 
             // Render Home → Work tab
             dashboardHomeWork.innerHTML = `
                 <div class="widget">
                     <div class="widget-title">Transit Departures</div>
-                    ${renderTransit(data.transit?.departures || [])}
+                    ${renderTransit(data.transit?.departures || [], src.stm)}
                 </div>
 
                 <div class="widget">
                     <div class="widget-title">BIXI Stations</div>
-                    ${renderBixi(data.bixi?.stations || [])}
+                    ${renderBixi(data.bixi?.stations || [], src.bixi)}
                 </div>
 
                 <div class="widget">
@@ -842,7 +900,7 @@
 
                 <div class="widget">
                     <div class="widget-title">Step 2</div>
-                    ${renderTransit(data.step2?.departures || [])}
+                    ${renderTransit(data.step2?.departures || [], src.stm)}
                 </div>
             `;
 
@@ -851,17 +909,17 @@
             dashboardWorkHome.innerHTML = `
                 <div class="widget">
                     <div class="widget-title">Bus 1 (174 Air Canada)</div>
-                    ${renderTransit(data.workHome?.bus1 || [])}
+                    ${renderTransit(data.workHome?.bus1 || [], src.stm)}
                 </div>
 
                 <div class="widget">
                     <div class="widget-title">Bus 2 (57 Southbound)</div>
-                    ${renderTransit(data.workHome?.bus2 || [])}
+                    ${renderTransit(data.workHome?.bus2 || [], src.stm)}
                 </div>
 
                 <div class="widget">
                     <div class="widget-title">BIXI Stations</div>
-                    ${renderBixi(bixiStationsReversed)}
+                    ${renderBixi(bixiStationsReversed, src.bixi)}
                 </div>
 
                 <div class="widget">
@@ -892,6 +950,11 @@
                 }
                 
                 const data = await response.json();
+                if (data.server_epoch) {
+                    clockOffsetMs = data.server_epoch * 1000 - Date.now();
+                }
+                lastSuccess = Date.now();
+                updateStaleBanner();
                 const fetchTime = ((performance.now() - startTime) / 1000).toFixed(2);
                 console.log(`Dashboard data received in ${fetchTime}s:`, data);
 
@@ -906,7 +969,8 @@
             } catch (error) {
                 console.error('Error loading dashboard:', error);
                 
-                // If we have cached data, keep showing it
+                // If we have cached data, keep showing it (the banner says it's old)
+                updateStaleBanner();
                 if (cachedData) {
                     console.log('Using cached data due to error');
                     return;
@@ -983,8 +1047,43 @@
             console.log(`Auto-refresh started (${REFRESH_INTERVAL / 1000} seconds)`);
         }
 
+        // A wall display must never look current when it isn't.
+        function updateStaleBanner() {
+            const banner = document.getElementById('staleBanner');
+            const age = lastSuccess ? (Date.now() - lastSuccess) / 1000 : Infinity;
+            if (age > 120) {
+                banner.textContent = lastSuccess
+                    ? `⚠️ Can't reach the server — showing data from ${Math.round(age / 60)} min ago`
+                    : `⚠️ Can't reach the server`;
+                banner.classList.add('show');
+            } else {
+                banner.classList.remove('show');
+            }
+        }
+
+        // Keep the screen on while the board is visible (supported browsers only).
+        let wakeLock = null;
+        async function keepAwake() {
+            try {
+                if ('wakeLock' in navigator && document.visibilityState === 'visible') {
+                    wakeLock = await navigator.wakeLock.request('screen');
+                }
+            } catch (e) {
+                console.warn('Wake lock unavailable:', e);
+            }
+        }
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                keepAwake();
+                loadDashboard(false); // fresh data when the tablet wakes up
+            }
+        });
+
         // Initialize
         console.log('Initializing Departure Board');
+        keepAwake();
+        // Re-draw countdowns every 15 s from the data we already have.
+        setInterval(() => { if (cachedData) renderDashboard(cachedData); updateStaleBanner(); }, 15000);
         updateCurrentTime(); // Set initial time
         setInterval(updateCurrentTime, 1000); // Update every second
         loadDashboard();

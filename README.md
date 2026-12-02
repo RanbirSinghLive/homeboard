@@ -42,13 +42,30 @@ A wall-mounted or tablet-displayed web dashboard that shows everything needed to
    **Option B: Manual start:**
    ```bash
    source venv/bin/activate  # Activate virtual environment
-   python3 app.py
+   python3 app.py            # FLASK_DEBUG=1 for the debugger (localhost only)
    ```
    
    The server will start on `http://localhost:5001` (port 5001 to avoid AirPlay conflicts on macOS)
 
 5. **Open the dashboard:**
    Open your browser and go to: `http://localhost:5001`
+
+## Running on the VPS (recommended)
+
+Homeboard runs next to smallweb on the Hetzner server, published only to your own devices over Tailscale at
+`https://<server>.<tailnet>.ts.net:8001`.
+
+- **Deploys are automatic.** The repo has an `.autodeploy` file, so the server's `autodeploy` picks up every new
+  commit on `main` (new repos are noticed within the hour, then updates within ~2 minutes). It runs
+  `deploy/setup.sh`: code in `/opt/homeboard`, gunicorn on `127.0.0.1:8001` as the `homeboard` user,
+  `tailscale serve` on port 8001.
+- **First time only:** add the STM key on the server, then restart:
+  `ssh root@smallweb`, `nano /etc/homeboard/env` (set `STM_API_KEY=`), `systemctl restart homeboard`.
+  The same file takes `STOP_IDS`, `BIXI_STATION_IDS`, `LATITUDE`, `LONGITUDE`.
+- **By hand instead:** `ssh root@smallweb 'curl -fsSL https://raw.githubusercontent.com/RanbirSinghLive/homeboard/main/deploy/setup.sh | bash'`
+- **Health / logs:** `/api/health`, `journalctl -u homeboard -n 50`.
+- The commute panels (stops, routes, directions) live in `DEFAULT_PANELS` in `app.py` and can be overridden
+  with a `panels:` section in `config.yaml`.
 
 ## Configuration
 

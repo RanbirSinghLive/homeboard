@@ -8,7 +8,7 @@ Go to your Render service → **Environment** tab → Add these variables:
 
 ### 1. STM API Key (Required for transit data)
 ```
-STM_API_KEY=l7dfc00d148df14e208dccdc5d7d0e7bf6
+STM_API_KEY=<your STM API key>
 ```
 
 ### 2. Location (Required for weather/AQI)
@@ -35,7 +35,7 @@ BIXI_STATION_IDS=486,889
 4. Click **"Add Environment Variable"**
 5. Add each variable one by one:
    - Key: `STM_API_KEY`
-   - Value: `l7dfc00d148df14e208dccdc5d7d0e7bf6`
+   - Value: `<your STM API key>`
    - Click "Save"
 6. Repeat for all variables above
 7. Render will automatically redeploy when you save
@@ -45,7 +45,7 @@ BIXI_STATION_IDS=486,889
 If you want to add them all at once, here's the format:
 
 ```
-STM_API_KEY=l7dfc00d148df14e208dccdc5d7d0e7bf6
+STM_API_KEY=<your STM API key>
 LATITUDE=45.2840
 LONGITUDE=-73.3328
 STOP_IDS=52886,52887
