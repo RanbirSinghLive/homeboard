@@ -5,8 +5,8 @@
 1. **Open Safari on your iPhone** (not Chrome - Safari only!)
 
 2. **Navigate to your app:**
-   - Go to: `https://homeboard.onrender.com`
-   - Or your Render URL
+   - Go to: `https://<server>.<tailnet>.ts.net:8001` (Tailscale on)
+   - (the address `deploy/setup.sh` prints at the end)
 
 3. **Tap the Share button:**
    - Look for the share icon at the bottom (square with arrow pointing up)

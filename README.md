@@ -7,6 +7,9 @@ A wall-mounted or tablet-displayed web dashboard that shows everything needed to
 - **Real-time Transit Departures** - STM bus and metro departures
 - **BIXI Station Status** - Bike and dock availability
 - **Weather Overview** - Temperature, conditions, wind, precipitation, humidity, air quality (AQI), and sunrise/sunset times
+- **Today strip** - métro line status (STM i3 API), "Should I bike?", toddler outfit for the morning,
+  today's calendar events, next garbage / recycling / food-waste pickup (Ville de Montréal Info-collectes open
+  data, CC-BY 4.0)
 
 ## Quick Start
 
@@ -63,6 +66,11 @@ Homeboard runs next to smallweb on the Hetzner server, published only to your ow
   `ssh root@smallweb`, `nano /etc/homeboard/env` (set `STM_API_KEY=`), `systemctl restart homeboard`.
   The same file takes `STOP_IDS`, `BIXI_STATION_IDS`, `LATITUDE`, `LONGITUDE`.
 - **By hand instead:** `ssh root@smallweb 'curl -fsSL https://raw.githubusercontent.com/RanbirSinghLive/homeboard/main/deploy/setup.sh | bash'`
+- **Optional settings** in `/etc/homeboard/env`:
+  - `GCAL_ICS_URLS` — Google Calendar's *Secret address in iCal format* (Calendar settings → your calendar →
+    Integrate calendar), comma-separate several. Shows today's remaining events. Treat it like a password.
+  - `BIXI_STATION_IDS` — home station first, work station last; "Should I bike?" checks bikes at the start and
+    docks at the end (reversed on the Work → Home tab).
 - **Health / logs:** `/api/health`, `journalctl -u homeboard -n 50`.
 - The commute panels (stops, routes, directions) live in `DEFAULT_PANELS` in `app.py` and can be overridden
   with a `panels:` section in `config.yaml`.

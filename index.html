@@ -364,6 +364,87 @@
             color: #666;
         }
 
+        .today {
+            grid-column: 1 / -1;
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+            gap: 12px;
+        }
+
+        .today-card {
+            background: #ffffff;
+            border: 2px solid #e0e0e0;
+            border-radius: 12px;
+            padding: 14px 16px;
+        }
+
+        .today-label {
+            font-size: 0.8rem;
+            color: #666;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            font-weight: 600;
+            margin-bottom: 6px;
+        }
+
+        .today-main {
+            font-size: 1.15rem;
+            font-weight: 700;
+        }
+
+        .today-sub {
+            font-size: 0.9rem;
+            color: #444;
+            margin-top: 4px;
+            line-height: 1.35;
+        }
+
+        .metro-lines {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .metro-dot {
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            color: #fff;
+            font-size: 0.95rem;
+        }
+
+        .metro-dot.down {
+            outline: 3px solid #f44336;
+            outline-offset: 2px;
+        }
+
+        .verdict-yes { color: #00a856; }
+        .verdict-maybe { color: #e68a00; }
+        .verdict-no { color: #e53935; }
+
+        .today-card.alert {
+            border-color: #f44336;
+            background: #fff5f5;
+        }
+
+        .event {
+            display: flex;
+            gap: 10px;
+            font-size: 0.95rem;
+            padding: 3px 0;
+        }
+
+        .event-time {
+            font-variant-numeric: tabular-nums;
+            font-weight: 700;
+            min-width: 48px;
+            color: #00a856;
+        }
+
         .loading {
             text-align: center;
             padding: 40px;
@@ -871,6 +952,62 @@
             }
         }
 
+        function renderMetro(metro, status) {
+            if (status === 'no_key') return '';
+            if (!metro) {
+                return `<div class="today-card"><div class="today-label">Métro</div><div class="today-sub">Status unavailable</div></div>`;
+            }
+            const down = metro.filter(l => !l.ok);
+            const dots = metro.map(l => `<span class="metro-dot ${l.ok ? '' : 'down'}" style="background:${esc(l.colour)}${l.line === '4' ? ';color:#1a1a1a' : ''}" title="${esc(l.name)}: ${esc(l.message)}">${esc(l.line)}</span>`).join('');
+            const text = down.length
+                ? down.map(l => `<div class="today-sub"><strong>${esc(l.name)}:</strong> ${esc(l.message)}</div>`).join('')
+                : '<div class="today-sub">Normal service on all lines</div>';
+            return `<div class="today-card ${down.length ? 'alert' : ''}"><div class="today-label">Métro</div><div class="metro-lines">${dots}</div>${text}</div>`;
+        }
+
+        function renderBike(advice) {
+            if (!advice || advice.verdict === 'unknown') return '';
+            const word = {yes: 'Yes, bike', maybe: 'Maybe', no: 'No, take transit'}[advice.verdict] || advice.verdict;
+            return `<div class="today-card"><div class="today-label">Should I bike?</div>
+                <div class="today-main verdict-${esc(advice.verdict)}">${word}</div>
+                <div class="today-sub">${(advice.reasons || []).map(esc).join(' · ')}</div></div>`;
+        }
+
+        function renderOutfit(o) {
+            if (!o) return '';
+            return `<div class="today-card"><div class="today-label">👶 ${esc(o.when)} · feels ${o.feels_like}°</div>
+                <div class="today-sub" style="margin-top:0">${esc(o.outfit)}</div>
+                ${o.extra ? `<div class="today-sub"><strong>${esc(o.extra)}</strong></div>` : ''}</div>`;
+        }
+
+        function renderPickups(pickups) {
+            if (!pickups || !pickups.length) return '';
+            const soon = pickups.some(p => p.next === 'Today' || p.next === 'Tomorrow');
+            const rows = pickups.map(p => {
+                const when = p.next ? (p.every_other_week ? `${p.next}*` : p.next) : '—';
+                return `<div class="today-sub" title="${esc(p.message)}"><strong>${esc(p.label)}:</strong> ${esc(when)}${p.days.length ? ` <span style="color:#888">(${p.days.map(esc).join(', ')})</span>` : ''}</div>`;
+            }).join('');
+            const note = pickups.some(p => p.every_other_week) ? '<div class="today-sub" style="color:#888">* every other week; check the city calendar</div>' : '';
+            return `<div class="today-card ${soon ? 'alert' : ''}"><div class="today-label">🗑️ Pickup</div>${rows}${note}</div>`;
+        }
+
+        function renderCalendar(events, status) {
+            if (status === 'off') return '';
+            if (status === 'error' || !events) {
+                return `<div class="today-card"><div class="today-label">📅 Today</div><div class="today-sub">Calendar unavailable</div></div>`;
+            }
+            const rows = events.length ? events.slice(0, 6).map(e => `<div class="event"><span class="event-time">${e.all_day ? 'All day' : esc(e.start)}</span><span>${esc(e.title)}</span></div>`).join('')
+                : '<div class="today-sub">Nothing else today</div>';
+            return `<div class="today-card"><div class="today-label">📅 Today</div>${rows}</div>`;
+        }
+
+        function renderToday(data, direction) {
+            const t = data.today || {};
+            const src = data.sources || {};
+            const bike = direction === 'home' ? t.bike?.to_home : t.bike?.to_work;
+            return `<div class="today">${renderMetro(t.metro, src.metro)}${renderBike(bike)}${direction === 'work' ? renderOutfit(t.outfit) : ''}${renderCalendar(t.calendar, src.calendar)}${renderPickups(t.pickups)}</div>`;
+        }
+
         // Render dashboard from data
         function renderDashboard(data) {
             const dashboardHomeWork = document.getElementById('dashboard-home-work');
@@ -883,6 +1020,7 @@
 
             // Render Home → Work tab
             dashboardHomeWork.innerHTML = `
+                ${renderToday(data, 'work')}
                 <div class="widget">
                     <div class="widget-title">Transit Departures</div>
                     ${renderTransit(data.transit?.departures || [], src.stm)}
@@ -907,6 +1045,7 @@
             // Render Work → Home tab (reverse BIXI station order)
             const bixiStationsReversed = [...(data.bixi?.stations || [])].reverse();
             dashboardWorkHome.innerHTML = `
+                ${renderToday(data, 'home')}
                 <div class="widget">
                     <div class="widget-title">Bus 1 (174 Air Canada)</div>
                     ${renderTransit(data.workHome?.bus1 || [], src.stm)}
