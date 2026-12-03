@@ -77,6 +77,10 @@ Homeboard runs next to smallweb on the Hetzner server, published only to your ow
     Integrate calendar), comma-separate several. Shows today's remaining events. Treat it like a password.
   - `BIXI_STATION_IDS` — home station first, work station last; "Should I bike?" checks bikes at the start and
     docks at the end (reversed on the Work → Home tab).
+- **When STM's live API can't be reached** (it times out from servers outside Canada), buses come from
+  STM's published timetable instead, marked ⏱, and the métro status card is hidden. The timetable is
+  downloaded weekly into `data/schedule.sqlite` (~200 MB, built in the background in about a minute).
+  A failed live attempt is retried every 5 minutes; set `STM_REALTIME=off` to stop trying altogether.
 - **Health / logs:** `/api/health`, `journalctl -u homeboard -n 50`.
 - The commute panels (stops, routes, directions) live in `DEFAULT_PANELS` in `app.py` and can be overridden
   with a `panels:` section in `config.yaml`.

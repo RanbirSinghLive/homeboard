@@ -28,6 +28,7 @@ from flask_compress import Compress
 
 import extras
 import nearby
+import schedule
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -112,6 +113,10 @@ def load_config() -> Dict:
     if os.environ.get("LONGITUDE"):
         location["lon"] = float(os.environ["LONGITUDE"])
 
+    if os.environ.get("STM_REALTIME"):
+        transit["realtime"] = os.environ["STM_REALTIME"].strip().lower() not in ("0", "off", "false", "no")
+    transit.setdefault("realtime", True)
+
     if _split_env("GCAL_ICS_URLS"):
         config["calendar_urls"] = _split_env("GCAL_ICS_URLS")
     config.setdefault("calendar_urls", [])
@@ -146,16 +151,26 @@ _cache_locks: Dict[str, threading.Lock] = {}
 _cache_guard = threading.Lock()
 
 
-def cached(key: str, ttl: float, fetch):
+_failed_until: Dict[str, float] = {}
+
+
+def cached(key: str, ttl: float, fetch, fail_ttl: float = 0):
+    """fail_ttl: after a failure (None), don't try again for this long. Stops a source that times out
+    (STM's API from outside Canada) from adding its whole timeout to every page load."""
     with _cache_guard:
         lock = _cache_locks.setdefault(key, threading.Lock())
     with lock:
         hit = _cache.get(key)
         if hit and time.time() - hit[0] < ttl:
             return hit[1]
+        if time.time() < _failed_until.get(key, 0):
+            return None
         value = fetch()
-        if value is not None:  # failures (None) are not cached, so the next request retries
+        if value is not None:
             _cache[key] = (time.time(), value)
+            _failed_until.pop(key, None)
+        elif fail_ttl:
+            _failed_until[key] = time.time() + fail_ttl
         return value
 
 
@@ -173,9 +188,17 @@ TRIP_HEADSIGNS: Dict[str, str] = {}
 STOPS: Dict[str, list] = {}
 
 
-def parse_gtfs_static(zip_bytes: bytes) -> Dict:
+SCHEDULE_DB = os.path.join(DATA_DIR, "schedule.sqlite")
+GTFS_ZIP = os.path.join(DATA_DIR, "gtfs_stm.zip")
+SCHEDULE = schedule.Schedule(SCHEDULE_DB)
+
+
+def parse_gtfs_static(zip_source) -> Dict:
+    """zip_source: bytes or a path to the zip."""
     headsigns, stops = {}, {}
-    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
+    if isinstance(zip_source, (bytes, bytearray)):
+        zip_source = io.BytesIO(zip_source)
+    with zipfile.ZipFile(zip_source) as z:
         with z.open("trips.txt") as f:
             for row in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig")):
                 if row.get("trip_id") and row.get("trip_headsign"):
@@ -198,30 +221,44 @@ def _apply_static(data: Dict) -> None:
     STOPS = data.get("stops") or {}
 
 
+def _fresh(path: str) -> bool:
+    return os.path.exists(path) and time.time() - os.path.getmtime(path) < GTFS_MAX_AGE
+
+
 def _load_headsigns_once() -> None:
-    if os.path.exists(GTFS_CACHE_FILE):
-        age = time.time() - os.path.getmtime(GTFS_CACHE_FILE)
-        if not TRIP_HEADSIGNS or age < GTFS_MAX_AGE:
-            with open(GTFS_CACHE_FILE) as f:
-                _apply_static(json.load(f))
-            logger.info("Loaded %d trip headsigns, %d stops from cache (%.1f days old)",
-                        len(TRIP_HEADSIGNS), len(STOPS), age / 86400)
-            if age < GTFS_MAX_AGE:
-                return
-    logger.info("Downloading STM GTFS static data")
-    r = HTTP.get(GTFS_STATIC_URL, timeout=120)
-    r.raise_for_status()
-    data = parse_gtfs_static(r.content)
-    _apply_static(data)
+    """Directions + stops (JSON) and the timetable (SQLite), refreshed weekly from one download."""
+    if os.path.exists(GTFS_CACHE_FILE) and not TRIP_HEADSIGNS:
+        with open(GTFS_CACHE_FILE) as f:
+            _apply_static(json.load(f))
+        logger.info("Loaded %d trip headsigns, %d stops from cache", len(TRIP_HEADSIGNS), len(STOPS))
+    if _fresh(GTFS_CACHE_FILE) and _fresh(SCHEDULE_DB):
+        return
     os.makedirs(DATA_DIR, exist_ok=True)
-    tmp = GTFS_CACHE_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(data, f)
-    os.replace(tmp, GTFS_CACHE_FILE)
+    logger.info("Downloading STM GTFS static data")
+    with HTTP.get(GTFS_STATIC_URL, timeout=120, stream=True) as r:
+        r.raise_for_status()
+        with open(GTFS_ZIP + ".part", "wb") as f:
+            for chunk in r.iter_content(1 << 20):
+                f.write(chunk)
+    os.replace(GTFS_ZIP + ".part", GTFS_ZIP)
+    try:
+        data = parse_gtfs_static(GTFS_ZIP)
+        _apply_static(data)
+        tmp = GTFS_CACHE_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, GTFS_CACHE_FILE)
+        del data
+        logger.info("Loaded %d trip headsigns, %d stops from STM", len(TRIP_HEADSIGNS), len(STOPS))
+        started = time.time()
+        counts = schedule.build_db(GTFS_ZIP, SCHEDULE_DB)
+        SCHEDULE.reset()
+        logger.info("Timetable built in %.0f s: %s", time.time() - started, counts)
+    finally:
+        os.remove(GTFS_ZIP)
     old = os.path.join(DATA_DIR, "trip_headsigns.json")  # v2's cache, superseded
     if os.path.exists(old):
         os.remove(old)
-    logger.info("Loaded %d trip headsigns, %d stops from STM", len(TRIP_HEADSIGNS), len(STOPS))
 
 
 def _headsign_loop() -> None:
@@ -272,7 +309,7 @@ def fetch_stm_feed():
     if not api_key or not GTFS_AVAILABLE:
         return None
     try:
-        r = HTTP.get(STM_GTFS_REALTIME_URL, timeout=10,
+        r = HTTP.get(STM_GTFS_REALTIME_URL, timeout=(3, 10),  # fail fast when STM blocks the server
                      headers={"apikey": api_key, "Accept": "application/x-protobuf"})
         r.raise_for_status()
         feed = gtfs_realtime_pb2.FeedMessage()
@@ -287,7 +324,59 @@ def fetch_stm_feed():
 
 
 def get_stm_feed():
-    return cached("stm_feed", 20, fetch_stm_feed)
+    """Live feed, or None. A failure is remembered for 5 minutes so the board doesn't wait on it."""
+    if not CONFIG["transit"].get("realtime", True):
+        return None
+    return cached("stm_feed", 20, fetch_stm_feed, fail_ttl=300)
+
+
+_code_index: Dict[str, str] = {}
+
+
+def static_stop_id(key: str) -> Optional[str]:
+    """Panels list stops the way the live feed names them; map to the timetable's stop_id."""
+    if key in STOPS:
+        return key
+    if len(_code_index) == 0 and STOPS:
+        for sid, row in STOPS.items():
+            if row[3]:
+                _code_index.setdefault(row[3], sid)
+    return _code_index.get(key)
+
+
+def scheduled_feed(stop_keys: List[str]):
+    """Timetable departures for these stops in the next hour, as a feed (every call 'scheduled')."""
+    if not SCHEDULE.ready():
+        return None
+    key_for = {}
+    for k in stop_keys:
+        sid = static_stop_id(str(k))
+        if sid:
+            key_for[sid] = str(k)
+    try:
+        deps = SCHEDULE.departures(list(key_for), time.time())
+    except Exception as e:
+        logger.error("Timetable query failed: %s", e)
+        return None
+    return schedule.as_feed(deps, key_for)
+
+
+def panel_stop_keys() -> List[str]:
+    keys = []
+    for panel in CONFIG["panels"].values():
+        keys += [str(s) for s in panel.get("stops") or []]
+    return sorted(set(keys))
+
+
+def transit_feed():
+    """(feed, status): live when STM answers, else the timetable. status: ok | scheduled | no_key | error."""
+    live = get_stm_feed() if CONFIG["transit"].get("api_key") else None
+    if live is not None:
+        return live, "ok"
+    sched = cached("scheduled_feed", 20, lambda: scheduled_feed(panel_stop_keys()))
+    if sched is not None:
+        return sched, "scheduled"
+    return None, "no_key" if not CONFIG["transit"].get("api_key") else "error"
 
 
 def departures_for(feed, panel: Dict, now: Optional[float] = None) -> List[Dict]:
@@ -517,7 +606,10 @@ def get_weather() -> Optional[Dict]:
 # ----------------------------------------------------------------------------------------------------
 
 def get_metro():
-    return cached("metro", 60, lambda: extras.fetch_metro_status(HTTP, CONFIG["transit"].get("api_key")))
+    if not CONFIG["transit"].get("realtime", True):
+        return None
+    return cached("metro", 60, lambda: extras.fetch_metro_status(HTTP, CONFIG["transit"].get("api_key")),
+                  fail_ttl=300)
 
 
 def get_calendar():
@@ -563,13 +655,13 @@ _pool = ThreadPoolExecutor(max_workers=8)
 
 def build_dashboard() -> Dict:
     panels = CONFIG["panels"]
-    f_feed = _pool.submit(get_stm_feed)
+    f_feed = _pool.submit(transit_feed)
     f_bixi = _pool.submit(bixi_stations, CONFIG["bixi"]["station_ids"])
     f_weather = _pool.submit(get_weather)
     f_metro = _pool.submit(get_metro)
     f_cal = _pool.submit(get_calendar)
     f_pick = _pool.submit(get_pickups)
-    feed, bixi, weather = f_feed.result(), f_bixi.result(), f_weather.result()
+    (feed, stm_status), bixi, weather = f_feed.result(), f_bixi.result(), f_weather.result()
     metro, calendar = f_metro.result(), f_cal.result()
     try:  # the first run downloads the city's collection maps; don't hold the board for it
         pickups = f_pick.result(timeout=5)
@@ -586,10 +678,12 @@ def build_dashboard() -> Dict:
         "weather": weather or {},
         "today": build_today(weather_full, bixi, metro, calendar, pickups),
         "sources": {
-            "metro": "no_key" if not CONFIG["transit"].get("api_key") else ("ok" if metro is not None else "error"),
+            "metro": "no_key" if not CONFIG["transit"].get("api_key") else
+                     "off" if not CONFIG["transit"].get("realtime", True) else
+                     ("ok" if metro is not None else "error"),
             "calendar": "off" if not CONFIG["calendar_urls"] else ("ok" if calendar is not None else "error"),
             "pickups": "ok" if pickups is not None else "error",
-            "stm": "no_key" if not CONFIG["transit"].get("api_key") else ("ok" if feed is not None else "error"),
+            "stm": stm_status,
             "bixi": "ok" if bixi is not None else "error",
             "weather": "ok" if weather is not None else "error",
         },
@@ -606,7 +700,8 @@ def api_dashboard():
 
 @app.route("/api/transit")
 def api_transit():
-    return jsonify({"departures": departures_for(get_stm_feed(), CONFIG["panels"]["transit"])})
+    feed, status = transit_feed()
+    return jsonify({"departures": departures_for(feed, CONFIG["panels"]["transit"]), "status": status})
 
 
 @app.route("/api/bixi")
@@ -632,8 +727,13 @@ def api_nearby():
     if not STOPS:
         return jsonify({"status": "loading", "groups": [], "suggestion": None,
                         "server_epoch": time.time()})
-    feed = get_stm_feed()
-    status = "no_key" if not CONFIG["transit"].get("api_key") else ("ok" if feed is not None else "error")
+    feed = get_stm_feed() if CONFIG["transit"].get("api_key") else None
+    status = "ok"
+    if feed is None:  # live data unreachable: use the timetable for the stops around you
+        near = nearby.nearest_stops(STOPS, lat, lon)
+        feed = scheduled_feed([s["stop_id"] for s in near]) if near else None
+        status = "scheduled" if feed is not None else (
+            "no_key" if not CONFIG["transit"].get("api_key") else "error")
     result = nearby.nearby_departures(feed, STOPS, lat, lon, direction_label, time.time())
     result.update(status=status, server_epoch=time.time())
     return jsonify(result)
@@ -648,6 +748,8 @@ def health():
         "stm_key": bool(CONFIG["transit"].get("api_key")),
         "trip_headsigns": len(TRIP_HEADSIGNS),
         "stops": len(STOPS),
+        "timetable": SCHEDULE.ready(),
+        "stm_live_retry_in_s": max(0, round(_failed_until.get("stm_feed", 0) - time.time())) or None,
         "stm_feed_age_s": round(time.time() - hit[0], 1) if hit else None,
     })
 

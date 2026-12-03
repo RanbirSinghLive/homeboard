@@ -83,7 +83,7 @@ def fetch_metro_status(http, api_key: str) -> Optional[List[Dict]]:
     if not api_key:
         return None
     try:
-        r = http.get(STM_STATUS_URL, timeout=10, headers={"apikey": api_key, "Accept": "application/json"})
+        r = http.get(STM_STATUS_URL, timeout=(3, 10), headers={"apikey": api_key, "Accept": "application/json"})
         r.raise_for_status()
         return parse_metro_status(r.json())
     except Exception as e:
