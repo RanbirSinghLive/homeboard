@@ -348,6 +348,24 @@
             font-weight: 600;
         }
 
+        .info-note {
+            display: none;
+            color: #555;
+            font-size: 0.85rem;
+            margin: -6px 0 12px;
+        }
+
+        .info-note.show {
+            display: block;
+        }
+
+        .sched-mark {
+            font-size: 0.6em;
+            margin-left: 3px;
+            vertical-align: super;
+            opacity: 0.7;
+        }
+
         .stale-banner.show {
             display: block;
         }
@@ -848,6 +866,7 @@
     </div>
 
     <div class="stale-banner" id="staleBanner"></div>
+    <div class="info-note" id="infoNote">⏱ Timetable times: STM's live feed can't be reached from the server, so buses show when they're scheduled, not where they are.</div>
 
     <div class="tab-navigation">
         <button class="tab-button active" data-tab="home-work">Home → Work</button>
@@ -968,11 +987,8 @@
 
         // Render transit departures
         function renderTransit(departures, status) {
-            if (status === 'no_key') {
-                return '<div class="error">STM API key not set on the server (STM_API_KEY)</div>';
-            }
-            if (status === 'error') {
-                return '<div class="error">STM live feed unavailable right now</div>';
+            if (status === 'no_key' || status === 'error') {
+                return '<div class="error">No STM times yet: live data is unreachable and the timetable is still loading</div>';
             }
             departures = (departures || []).filter(d =>
                 !d.arrival_epoch || d.arrival_epoch * 1000 > Date.now() + clockOffsetMs - 30000);
@@ -992,7 +1008,7 @@
                             ${dep.direction && dep.direction !== 'Unknown Direction' ? `<div class="transit-stop">${esc(dep.direction)}</div>` : ''}
                             ${stopTag}
                         </div>
-                        <div class="transit-time ${etaStatusClass}" title="${esc(dep.arrival_time)}">${formatMinutes(minutes)}</div>
+                        <div class="transit-time ${etaStatusClass}" title="${esc(dep.arrival_time)}${dep.is_live ? ' (live)' : ' (timetable)'}">${formatMinutes(minutes)}${dep.is_live ? '' : '<span class="sched-mark">⏱</span>'}</div>
                     </li>
                 `;
             }).join('');
@@ -1128,7 +1144,7 @@
         }
 
         function renderMetro(metro, status) {
-            if (status === 'no_key') return '';
+            if (status !== 'ok') return '';  // no live métro status from this server: hide the card
             if (!metro) {
                 return `<div class="today-card"><div class="today-label">Métro</div><div class="today-sub">Status unavailable</div></div>`;
             }
@@ -1190,6 +1206,7 @@
             const lastUpdated = document.getElementById('lastUpdated');
 
             const src = data.sources || {};
+            document.getElementById('infoNote').classList.toggle('show', src.stm === 'scheduled');
             const updated = data.last_updated ? new Date(data.last_updated) : new Date();
             lastUpdated.textContent = `Updated ${updated.toLocaleTimeString('en-CA', {hour: '2-digit', minute: '2-digit', hour12: false})}`;
 
@@ -1391,7 +1408,7 @@
                 return;
             }
             if (d.status === 'no_key' || d.status === 'error') {
-                nearEl().innerHTML = `<div class="near-empty">${d.status === 'no_key' ? 'STM API key not set on the server.' : 'STM live feed unavailable right now.'}</div>`;
+                nearEl().innerHTML = '<div class="near-empty">No STM times yet: live data is unreachable and the timetable is still loading. Try again in a few minutes.</div>';
                 return;
             }
             const nowS = (Date.now() + clockOffsetMs) / 1000;

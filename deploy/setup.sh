@@ -34,6 +34,7 @@ if [ ! -f /etc/homeboard/env ]; then
 # Homeboard settings. After editing: systemctl restart homeboard
 # STM key from https://portail.developpeurs.stm.info/apihub
 STM_API_KEY=
+# STM_REALTIME=off   # skip STM's live API (e.g. if it's unreachable from this server) and use the timetable
 # Optional overrides (defaults shown):
 # STOP_IDS=52886,52887
 # LATITUDE=45.4836
