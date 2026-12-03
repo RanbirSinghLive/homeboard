@@ -348,6 +348,20 @@
             font-weight: 600;
         }
 
+        .live-toggle {
+            background: none;
+            border: none;
+            color: #00a856;
+            font-size: 0.8rem;
+            font-weight: 700;
+            cursor: pointer;
+            padding: 2px 0;
+        }
+
+        .live-toggle.off {
+            color: #999;
+        }
+
         .info-note {
             display: none;
             color: #555;
@@ -862,6 +876,7 @@
         <div class="header-right">
             <div class="current-time" id="currentTime">--:--:--</div>
             <div class="last-updated" id="lastUpdated">Loading...</div>
+            <button class="live-toggle" id="liveToggle" type="button">● Live</button>
         </div>
     </div>
 
@@ -1261,7 +1276,156 @@
         }
 
         // Fetch and render dashboard
+        // ---------------- Live STM times, fetched by this browser ----------------
+        // STM's API answers browsers in Canada but not the server (in Finland), so the page fetches the
+        // feed, keeps only the stops the board needs, and posts those rows to the server.
+        let liveConfig = null;          // {stm_browser, stm_key, stm_url, panel_stops}
+        let liveParsed = null;          // {at, rows} — every upcoming stop event in the last feed
+        let liveLastPost = 0;
+        let nearStopKeys = [];          // stops around you, from the last Near me answer
+        let liveBusy = null;
+
+        function liveEnabled() {
+            try { return localStorage.getItem('hb-live') !== 'off'; } catch (e) { return true; }
+        }
+
+        function liveInterval() {
+            // ~1.9 MB per fetch: every 30 s on a big screen, every 60 s on a phone.
+            return window.innerWidth < 700 ? 60000 : 30000;
+        }
+
+        // Minimal protobuf reader for GTFS-Realtime TripUpdates (no library needed).
+        function decodeTripUpdates(buf, minTime, maxTime) {
+            const b = new Uint8Array(buf);
+            const td = new TextDecoder();
+            let p = 0;
+            const varint = () => {  // up to 2^53, enough for times and ids
+                let x = 0, mul = 1, byte;
+                do { byte = b[p++]; x += (byte & 0x7f) * mul; mul *= 128; } while (byte & 0x80);
+                return x;
+            };
+            const varint32 = () => {  // signed int32 (negative delays are sent as 10-byte varints)
+                let x = 0, shift = 0, byte;
+                do { byte = b[p++]; if (shift < 32) x |= (byte & 0x7f) << shift; shift += 7; } while (byte & 0x80);
+                return x | 0;
+            };
+            const skip = wt => {
+                if (wt === 0) varint(); else if (wt === 1) p += 8; else if (wt === 2) { const n = varint(); p += n; }
+                else if (wt === 5) p += 4; else throw new Error('bad wire type ' + wt);
+            };
+            const str = n => { const v = td.decode(b.subarray(p, p + n)); p += n; return v; };
+            const event = end => {  // StopTimeEvent: 1 delay, 2 time
+                const e = {delay: null, time: 0};
+                while (p < end) {
+                    const k = varint(), f = Math.floor(k / 8), wt = k & 7;
+                    if (f === 1 && wt === 0) e.delay = varint32();
+                    else if (f === 2 && wt === 0) e.time = varint();
+                    else skip(wt);
+                }
+                return e;
+            };
+            const rows = [];
+            while (p < b.length) {  // FeedMessage
+                const k = varint(), f = Math.floor(k / 8), wt = k & 7;
+                if (!(f === 2 && wt === 2)) { skip(wt); continue; }
+                const entEnd = varint() + p;
+                while (p < entEnd) {  // FeedEntity
+                    const k2 = varint(), f2 = Math.floor(k2 / 8), wt2 = k2 & 7;
+                    if (!(f2 === 3 && wt2 === 2)) { skip(wt2); continue; }
+                    const tuEnd = varint() + p;
+                    const trip = {trip_id: '', route_id: '', direction_id: null};
+                    const stus = [];
+                    while (p < tuEnd) {  // TripUpdate: 1 trip, 2 stop_time_update
+                        const k3 = varint(), f3 = Math.floor(k3 / 8), wt3 = k3 & 7;
+                        if (f3 === 1 && wt3 === 2) {
+                            const end = varint() + p;
+                            while (p < end) {  // TripDescriptor: 1 trip_id, 5 route_id, 6 direction_id
+                                const k4 = varint(), f4 = Math.floor(k4 / 8), wt4 = k4 & 7;
+                                if (f4 === 1 && wt4 === 2) trip.trip_id = str(varint());
+                                else if (f4 === 5 && wt4 === 2) trip.route_id = str(varint());
+                                else if (f4 === 6 && wt4 === 0) trip.direction_id = varint();
+                                else skip(wt4);
+                            }
+                        } else if (f3 === 2 && wt3 === 2) {
+                            const end = varint() + p;
+                            let stop = '', arr = null, dep = null;
+                            while (p < end) {  // StopTimeUpdate: 2 arrival, 3 departure, 4 stop_id
+                                const k4 = varint(), f4 = Math.floor(k4 / 8), wt4 = k4 & 7;
+                                if (f4 === 4 && wt4 === 2) stop = str(varint());
+                                else if (f4 === 2 && wt4 === 2) { const e = varint() + p; arr = event(e); }
+                                else if (f4 === 3 && wt4 === 2) { const e = varint() + p; dep = event(e); }
+                                else skip(wt4);
+                            }
+                            const ev = arr && arr.time ? arr : dep;
+                            if (stop && ev && ev.time >= minTime && ev.time <= maxTime) {
+                                stus.push({stop_id: stop, time: ev.time, delay: ev.delay});
+                            }
+                        } else skip(wt3);
+                    }
+                    for (const u of stus) rows.push({...u, ...trip});
+                }
+            }
+            return rows;
+        }
+
+        async function getLiveConfig() {
+            if (liveConfig) return liveConfig;
+            const r = await fetch(`${API_BASE}/api/client-config`, {cache: 'no-store'});
+            liveConfig = await r.json();
+            return liveConfig;
+        }
+
+        // Fetch STM (if due), then post the rows for the stops the board needs right now.
+        async function refreshLive(force = false) {
+            if (!liveEnabled() || document.visibilityState !== 'visible') return false;  // no data use in the background
+            if (liveBusy) return liveBusy;
+            liveBusy = (async () => {
+                try {
+                    const cfg = await getLiveConfig();
+                    if (!cfg.stm_browser || !cfg.stm_key) return false;
+                    const now = Date.now();
+                    if (force || !liveParsed || now - liveParsed.at > liveInterval() - 2000) {
+                        const r = await fetch(cfg.stm_url, {headers: {apikey: cfg.stm_key, Accept: 'application/x-protobuf'}});
+                        if (!r.ok) throw new Error(`STM HTTP ${r.status}`);
+                        const buf = await r.arrayBuffer();
+                        const nowS = Math.floor(Date.now() / 1000);
+                        liveParsed = {at: Date.now(), rows: decodeTripUpdates(buf, nowS - 60, nowS + 3700)};
+                    }
+                    const stops = [...new Set([...(cfg.panel_stops || []), ...nearStopKeys])];
+                    const want = new Set(stops);
+                    const rows = liveParsed.rows.filter(x => want.has(x.stop_id));
+                    const pr = await fetch(`${API_BASE}/api/live`, {
+                        method: 'POST', headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({stops, rows}),
+                    });
+                    if (!pr.ok) throw new Error(`relay HTTP ${pr.status}`);
+                    liveLastPost = Date.now();
+                    return true;
+                } catch (e) {
+                    console.warn('Live STM fetch failed (timetable will be used):', e);
+                    return false;
+                } finally {
+                    liveBusy = null;
+                }
+            })();
+            return liveBusy;
+        }
+
+        function renderLiveToggle() {
+            const el = document.getElementById('liveToggle');
+            if (!el) return;
+            const on = liveEnabled();
+            el.textContent = on ? '● Live' : '○ Live off';
+            el.title = on ? 'Fetching live STM times from this device (~2 MB each time). Tap to turn off.'
+                          : 'Showing timetable times only. Tap to fetch live STM times from this device.';
+            el.classList.toggle('off', !on);
+        }
+
         async function loadDashboard(useCache = true) {
+            // Live STM rows first (no-op when off or not due), so the dashboard includes them.
+            if (liveEnabled() && (!liveParsed || Date.now() - liveParsed.at > liveInterval() - 2000)) {
+                await refreshLive();
+            }
             // Show cached data immediately if available
             if (useCache) {
                 const cached = loadCachedData();
@@ -1353,7 +1517,7 @@
             }
             stopNearTimer();
             nearTimer = setInterval(() => {
-                if (document.visibilityState === 'visible') refreshNear(false);
+                if (document.visibilityState === 'visible') refreshLive().then(() => refreshNear(false));
             }, 30000);
         }
 
@@ -1383,6 +1547,18 @@
                 });
                 if (!r.ok) throw new Error(`HTTP ${r.status}`);
                 nearData = await r.json();
+                const newKeys = nearData.stop_keys || [];
+                if (liveEnabled() && newKeys.join() !== nearStopKeys.join()) {
+                    // New place: post live rows for these stops, then ask again.
+                    nearStopKeys = newKeys;
+                    if (await refreshLive()) {
+                        const r2 = await fetch(`${API_BASE}/api/nearby`, {
+                            method: 'POST', headers: {'Content-Type': 'application/json'},
+                            body: JSON.stringify({lat: nearPos.lat, lon: nearPos.lon}),
+                        });
+                        if (r2.ok) nearData = await r2.json();
+                    }
+                }
                 if (nearData.server_epoch) clockOffsetMs = nearData.server_epoch * 1000 - Date.now();
                 renderNear();
             } catch (e) {
@@ -1582,6 +1758,15 @@
                 loadDashboard(false); // fresh data when the tablet wakes up
             }
         });
+
+        document.getElementById('liveToggle').addEventListener('click', () => {
+            const on = !liveEnabled();
+            try { localStorage.setItem('hb-live', on ? 'on' : 'off'); } catch (e) { /* ignore */ }
+            renderLiveToggle();
+            if (on) liveParsed = null;
+            loadDashboard(false);
+        });
+        renderLiveToggle();
 
         // Initialize
         console.log('Initializing Departure Board');

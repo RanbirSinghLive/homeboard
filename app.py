@@ -116,6 +116,9 @@ def load_config() -> Dict:
     if os.environ.get("STM_REALTIME"):
         transit["realtime"] = os.environ["STM_REALTIME"].strip().lower() not in ("0", "off", "false", "no")
     transit.setdefault("realtime", True)
+    if os.environ.get("STM_BROWSER"):
+        transit["browser"] = os.environ["STM_BROWSER"].strip().lower() not in ("0", "off", "false", "no")
+    transit.setdefault("browser", True)
 
     if _split_env("GCAL_ICS_URLS"):
         config["calendar_urls"] = _split_env("GCAL_ICS_URLS")
@@ -368,8 +371,35 @@ def panel_stop_keys() -> List[str]:
     return sorted(set(keys))
 
 
+# ----------------------------------------------------------------------------------------------------
+# Live data relayed by the browser. STM's API answers browsers in Canada but not this server, so the page
+# fetches STM's feed itself, keeps only the stops it was asked about, and posts those rows here.
+# ----------------------------------------------------------------------------------------------------
+
+BROWSER_LIVE_MAX_AGE = 90
+_browser_live = {"at": 0.0, "stops": set(), "rows": []}
+_browser_lock = threading.Lock()
+
+
+def browser_live_for(stop_keys: List[str]):
+    """Feed built from the browser's latest rows, if they're fresh and cover every one of these stops."""
+    with _browser_lock:
+        snap = dict(_browser_live)
+    if not stop_keys or time.time() - snap["at"] > BROWSER_LIVE_MAX_AGE:
+        return None
+    if not set(stop_keys) <= snap["stops"]:
+        return None
+    wanted = set(stop_keys)
+    rows = [r for r in snap["rows"] if r["stop_id"] in wanted]
+    return schedule.as_feed(rows)
+
+
 def transit_feed():
-    """(feed, status): live when STM answers, else the timetable. status: ok | scheduled | no_key | error."""
+    """(feed, status): live (from the browser or the server) when available, else the timetable.
+    status: ok | scheduled | no_key | error."""
+    relayed = browser_live_for(panel_stop_keys())
+    if relayed is not None:
+        return relayed, "ok"
     live = get_stm_feed() if CONFIG["transit"].get("api_key") else None
     if live is not None:
         return live, "ok"
@@ -727,16 +757,69 @@ def api_nearby():
     if not STOPS:
         return jsonify({"status": "loading", "groups": [], "suggestion": None,
                         "server_epoch": time.time()})
-    feed = get_stm_feed() if CONFIG["transit"].get("api_key") else None
+    near = nearby.nearest_stops(STOPS, lat, lon)
+    near_keys = sorted({k for s in near for k in (s["stop_id"], s["code"]) if k})
     status = "ok"
+    feed = None
+    if near:
+        # Browser rows cover a stop under its id or its public code; either will do.
+        with _browser_lock:
+            covered, fresh = set(_browser_live["stops"]), time.time() - _browser_live["at"] <= BROWSER_LIVE_MAX_AGE
+        if fresh and all(s["stop_id"] in covered or (s["code"] and s["code"] in covered) for s in near):
+            feed = browser_live_for([k for k in near_keys if k in covered])
+    if feed is None:
+        feed = get_stm_feed() if CONFIG["transit"].get("api_key") else None
     if feed is None:  # live data unreachable: use the timetable for the stops around you
-        near = nearby.nearest_stops(STOPS, lat, lon)
         feed = scheduled_feed([s["stop_id"] for s in near]) if near else None
         status = "scheduled" if feed is not None else (
             "no_key" if not CONFIG["transit"].get("api_key") else "error")
     result = nearby.nearby_departures(feed, STOPS, lat, lon, direction_label, time.time())
-    result.update(status=status, server_epoch=time.time())
+    result.update(status=status, server_epoch=time.time(), stop_keys=near_keys)
     return jsonify(result)
+
+
+@app.route("/api/client-config")
+def api_client_config():
+    """What the page needs to fetch STM itself. The board is only reachable over your tailnet."""
+    t = CONFIG["transit"]
+    enabled = bool(t.get("browser", True) and t.get("api_key"))
+    resp = jsonify({
+        "stm_browser": enabled,
+        "stm_key": t.get("api_key") if enabled else None,
+        "stm_url": STM_GTFS_REALTIME_URL,
+        "panel_stops": panel_stop_keys(),
+    })
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/api/live", methods=["POST"])
+def api_live():
+    """Rows the browser kept from STM's feed: [{stop_id, time, delay, trip_id, route_id, direction_id}]."""
+    if not CONFIG["transit"].get("browser", True):
+        return jsonify({"error": "browser relay off"}), 403
+    origin = request.headers.get("Origin")
+    if origin and origin.rstrip("/") != request.host_url.rstrip("/") and \
+            origin.split("://")[-1] != request.host:
+        return jsonify({"error": "cross-origin"}), 403
+    body = request.get_json(silent=True) or {}
+    stops, rows = body.get("stops"), body.get("rows")
+    if not isinstance(stops, list) or not isinstance(rows, list) or len(stops) > 300 or len(rows) > 5000:
+        return jsonify({"error": "bad body"}), 400
+    clean = []
+    for r in rows:
+        try:
+            clean.append({
+                "stop_id": str(r["stop_id"])[:32], "time": int(r["time"]),
+                "delay": None if r.get("delay") is None else int(r["delay"]),
+                "trip_id": str(r.get("trip_id", ""))[:64], "route_id": str(r.get("route_id", ""))[:16],
+                "direction_id": None if r.get("direction_id") is None else int(r["direction_id"]),
+            })
+        except (KeyError, TypeError, ValueError):
+            return jsonify({"error": "bad row"}), 400
+    with _browser_lock:
+        _browser_live.update(at=time.time(), stops={str(x)[:32] for x in stops}, rows=clean)
+    return jsonify({"ok": True, "rows": len(clean)})
 
 
 @app.route("/api/health")
@@ -749,6 +832,7 @@ def health():
         "trip_headsigns": len(TRIP_HEADSIGNS),
         "stops": len(STOPS),
         "timetable": SCHEDULE.ready(),
+        "browser_live_age_s": round(time.time() - _browser_live["at"], 1) if _browser_live["at"] else None,
         "stm_live_retry_in_s": max(0, round(_failed_until.get("stm_feed", 0) - time.time())) or None,
         "stm_feed_age_s": round(time.time() - hit[0], 1) if hit else None,
     })

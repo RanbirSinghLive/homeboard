@@ -77,6 +77,11 @@ Homeboard runs next to smallweb on the Hetzner server, published only to your ow
     Integrate calendar), comma-separate several. Shows today's remaining events. Treat it like a password.
   - `BIXI_STATION_IDS` — home station first, work station last; "Should I bike?" checks bikes at the start and
     docks at the end (reversed on the Work → Home tab).
+- **Live times through your browser.** STM's API answers browsers in Canada but not the server, so the page
+  fetches STM's live feed itself (~2 MB; every 30 s on a big screen, 60 s on a phone, only while the page is
+  on screen), keeps only the stops the board needs, and posts those rows to `/api/live`. The board uses them
+  for 90 s. The page gets the key from `/api/client-config` (only reachable over your tailnet); set
+  `STM_BROWSER=off` to stop that. Tap **● Live** next to the clock to turn live fetching off on a device.
 - **When STM's live API can't be reached** (it times out from servers outside Canada), buses come from
   STM's published timetable instead, marked ⏱, and the métro status card is hidden. The timetable is
   downloaded weekly into `data/schedule.sqlite` (~200 MB, built in the background in about a minute).
