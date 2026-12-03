@@ -52,3 +52,13 @@ def test_rejects_cross_origin_and_junk():
     assert c.post("/api/live", json={"stops": [], "rows": []}, headers={"Origin": "https://evil.example"}).status_code == 403
     assert c.post("/api/live", json={"stops": "x", "rows": []}).status_code == 400
     assert c.post("/api/live", json={"stops": [], "rows": [{"time": "soon"}]}).status_code == 400
+
+
+def test_rows_without_delay_count_as_live():
+    c = client()
+    now = int(time.time())
+    rows = [{"stop_id": "52886", "time": now + 400, "delay": None, "trip_id": "unknown-trip", "route_id": "107", "direction_id": 0}]
+    assert c.post("/api/live", json={"stops": app.panel_stop_keys(), "rows": rows}).status_code == 200
+    feed, status = app.transit_feed()
+    deps = app.departures_for(feed, app.CONFIG["panels"]["transit"])
+    assert [(d["route_number"], d["is_live"], d["delay_seconds"]) for d in deps] == [("107", True, 0)]
