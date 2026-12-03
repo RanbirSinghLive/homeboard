@@ -86,3 +86,16 @@ def test_failed_source_is_not_retried_until_fail_ttl(monkeypatch):
     assert app.cached(key, 20, boom, fail_ttl=300) is None
     assert app.cached(key, 20, boom, fail_ttl=300) is None
     assert len(calls) == 1
+
+
+def test_scheduled_times_for_live_rows(tmp_path):
+    zp, db = tmp_path / "g.zip", tmp_path / "s.sqlite"
+    make_zip(zp)
+    schedule.build_db(str(zp), str(db))
+    s = schedule.Schedule(str(db))
+    live = int(at(2026, 12, 3, 8, 13))          # t1 planned 08:10:30 at 52886 -> 150 s late
+    after_midnight = int(at(2026, 12, 4, 0, 19))  # t5 planned 24:20 on Thursday -> 60 s early
+    got = s.scheduled_times([("t1", "52886", live), ("t5", "52886", after_midnight), ("nope", "52886", live)], live)
+    assert live - got[("t1", "52886")] == 150
+    assert after_midnight - got[("t5", "52886")] == -60
+    assert ("nope", "52886") not in got

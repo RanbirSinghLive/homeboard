@@ -98,6 +98,7 @@ def build_db(zip_path: str, db_path: str) -> Dict[str, int]:
         counts["service_exceptions"] = len(dates)
 
     con.execute("CREATE INDEX st_stop_dep ON stop_times (stop_id, dep)")
+    con.execute("CREATE INDEX trips_trip_id ON trips (trip_id)")
     con.commit()
     con.close()
     os.replace(tmp, db_path)
@@ -120,7 +121,49 @@ class Schedule:
             self._services.clear()
 
     def _connect(self):
+        if not getattr(self, "_indexed", None) == os.path.getmtime(self.db_path):
+            self._ensure_trip_index()
         return sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
+
+    def _ensure_trip_index(self) -> None:
+        """Index for looking a trip up by its GTFS id (added to databases built before it existed)."""
+        with self._lock:
+            con = sqlite3.connect(self.db_path)
+            try:
+                con.execute("CREATE INDEX IF NOT EXISTS trips_trip_id ON trips (trip_id)")
+                con.commit()
+            finally:
+                con.close()
+            self._indexed = os.path.getmtime(self.db_path)
+
+    def scheduled_times(self, pairs: List[tuple], near: float) -> Dict[tuple, int]:
+        """{(trip_id, stop_id): scheduled epoch} for live rows, to work out their delay.
+        The service day is whichever (yesterday or today) puts the scheduled time closest to `near`."""
+        if not pairs or not self.ready():
+            return {}
+        today = datetime.fromtimestamp(near, TZ).date()
+        bases = [self._day_start(today - timedelta(days=1)), self._day_start(today)]
+        out = {}
+        con = self._connect()
+        try:
+            # Look the trip up by id first, then scan only that stop's rows (via the (stop_id, dep) index).
+            q = "SELECT dep FROM stop_times INDEXED BY st_stop_dep WHERE stop_id = ? AND trip = ?"
+            for trip_id, stop_id, live_time in pairs:
+                row = con.execute("SELECT id FROM trips WHERE trip_id = ?", (trip_id,)).fetchone()
+                if row is None:
+                    continue
+                deps = [d for (d,) in con.execute(q, (stop_id, row[0]))]
+                best = None
+                for dep in deps:
+                    for base in bases:
+                        t = int(base + dep)
+                        if abs(t - live_time) <= 3 * 3600 and (best is None or abs(t - live_time) < abs(best - live_time)):
+                            best = t
+                if best is not None:
+                    out[(trip_id, stop_id)] = best
+        finally:
+            con.close()
+        return out
 
     def services_on(self, day: date) -> Set[str]:
         with self._lock:

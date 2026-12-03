@@ -817,6 +817,20 @@ def api_live():
             })
         except (KeyError, TypeError, ValueError):
             return jsonify({"error": "bad row"}), 400
+    # STM's feed gives predicted times but no delay. Everything in it is a live prediction, so work out
+    # the delay against the timetable (0 when the trip isn't in it), which also marks the row as live.
+    missing = [r for r in clean if r["delay"] is None]
+    if missing:
+        try:
+            sched = SCHEDULE.scheduled_times(
+                [(r["trip_id"], static_stop_id(r["stop_id"]) or r["stop_id"], r["time"]) for r in missing],
+                time.time())
+        except Exception as e:
+            logger.error("Delay lookup failed: %s", e)
+            sched = {}
+        for r in missing:
+            planned = sched.get((r["trip_id"], static_stop_id(r["stop_id"]) or r["stop_id"]))
+            r["delay"] = r["time"] - planned if planned is not None else 0
     with _browser_lock:
         _browser_live.update(at=time.time(), stops={str(x)[:32] for x in stops}, rows=clean)
     return jsonify({"ok": True, "rows": len(clean)})
