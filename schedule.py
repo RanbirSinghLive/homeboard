@@ -201,4 +201,6 @@ def as_feed(departures: List[Dict], key_for_stop: Optional[Dict[str, str]] = Non
         stu = tu.stop_time_update.add()
         stu.stop_id = key_for_stop.get(d["stop_id"], d["stop_id"])
         stu.arrival.time = d["time"]
+        if d.get("delay") is not None:  # live rows relayed by a browser carry a delay; timetable rows don't
+            stu.arrival.delay = int(d["delay"])
     return feed
