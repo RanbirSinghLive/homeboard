@@ -23,10 +23,11 @@ from zoneinfo import ZoneInfo
 
 import requests
 import yaml
-from flask import Flask, jsonify, send_from_directory
+from flask import Flask, jsonify, request, send_from_directory
 from flask_compress import Compress
 
 import extras
+import nearby
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -159,42 +160,68 @@ def cached(key: str, ttl: float, fetch):
 
 
 # ----------------------------------------------------------------------------------------------------
-# GTFS static: trip_id -> headsign, loaded in the background so start-up isn't blocked.
-# Only trips.txt is read (the old code also parsed the very large stop_times.txt for a map it never used).
+# GTFS static, loaded in the background so start-up isn't blocked:
+#   trips.txt -> trip_id: headsign (direction labels)
+#   stops.txt -> stop_id: [name, lat, lon, code] (the Near me tab)
+# The very large stop_times.txt is never read.
 # ----------------------------------------------------------------------------------------------------
 
 GTFS_STATIC_URL = "https://www.stm.info/sites/default/files/gtfs/gtfs_stm.zip"
-GTFS_CACHE_FILE = os.path.join(DATA_DIR, "trip_headsigns.json")
+GTFS_CACHE_FILE = os.path.join(DATA_DIR, "gtfs_static.json")
 GTFS_MAX_AGE = 7 * 24 * 3600
 TRIP_HEADSIGNS: Dict[str, str] = {}
+STOPS: Dict[str, list] = {}
+
+
+def parse_gtfs_static(zip_bytes: bytes) -> Dict:
+    headsigns, stops = {}, {}
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
+        with z.open("trips.txt") as f:
+            for row in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig")):
+                if row.get("trip_id") and row.get("trip_headsign"):
+                    headsigns[row["trip_id"]] = row["trip_headsign"]
+        with z.open("stops.txt") as f:
+            for row in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig")):
+                if (row.get("location_type") or "0") not in ("0", ""):
+                    continue  # stations, entrances: not boarding points
+                try:
+                    stops[row["stop_id"]] = [row.get("stop_name", ""), float(row["stop_lat"]),
+                                             float(row["stop_lon"]), row.get("stop_code") or ""]
+                except (KeyError, ValueError):
+                    continue
+    return {"headsigns": headsigns, "stops": stops}
+
+
+def _apply_static(data: Dict) -> None:
+    global TRIP_HEADSIGNS, STOPS
+    TRIP_HEADSIGNS = data.get("headsigns") or {}
+    STOPS = data.get("stops") or {}
 
 
 def _load_headsigns_once() -> None:
-    global TRIP_HEADSIGNS
     if os.path.exists(GTFS_CACHE_FILE):
         age = time.time() - os.path.getmtime(GTFS_CACHE_FILE)
         if not TRIP_HEADSIGNS or age < GTFS_MAX_AGE:
             with open(GTFS_CACHE_FILE) as f:
-                TRIP_HEADSIGNS = json.load(f)
-            logger.info("Loaded %d trip headsigns from cache (%.1f days old)", len(TRIP_HEADSIGNS), age / 86400)
+                _apply_static(json.load(f))
+            logger.info("Loaded %d trip headsigns, %d stops from cache (%.1f days old)",
+                        len(TRIP_HEADSIGNS), len(STOPS), age / 86400)
             if age < GTFS_MAX_AGE:
                 return
     logger.info("Downloading STM GTFS static data")
     r = HTTP.get(GTFS_STATIC_URL, timeout=120)
     r.raise_for_status()
-    headsigns = {}
-    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
-        with z.open("trips.txt") as f:
-            for row in csv.DictReader(io.TextIOWrapper(f, encoding="utf-8-sig")):
-                if row.get("trip_id") and row.get("trip_headsign"):
-                    headsigns[row["trip_id"]] = row["trip_headsign"]
-    TRIP_HEADSIGNS = headsigns
+    data = parse_gtfs_static(r.content)
+    _apply_static(data)
     os.makedirs(DATA_DIR, exist_ok=True)
     tmp = GTFS_CACHE_FILE + ".tmp"
     with open(tmp, "w") as f:
-        json.dump(headsigns, f)
+        json.dump(data, f)
     os.replace(tmp, GTFS_CACHE_FILE)
-    logger.info("Loaded %d trip headsigns from STM", len(headsigns))
+    old = os.path.join(DATA_DIR, "trip_headsigns.json")  # v2's cache, superseded
+    if os.path.exists(old):
+        os.remove(old)
+    logger.info("Loaded %d trip headsigns, %d stops from STM", len(TRIP_HEADSIGNS), len(STOPS))
 
 
 def _headsign_loop() -> None:
@@ -592,6 +619,26 @@ def api_weather():
     return jsonify(get_weather() or {})
 
 
+@app.route("/api/nearby", methods=["POST"])
+def api_nearby():
+    """Buses you can catch from a position. POST (not GET) so coordinates never land in access logs."""
+    body = request.get_json(silent=True) or {}
+    try:
+        lat, lon = float(body["lat"]), float(body["lon"])
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"error": "lat and lon required"}), 400
+    if not STOPS:
+        return jsonify({"status": "loading", "groups": [], "suggestion": None,
+                        "server_epoch": time.time()})
+    feed = get_stm_feed()
+    status = "no_key" if not CONFIG["transit"].get("api_key") else ("ok" if feed is not None else "error")
+    result = nearby.nearby_departures(feed, STOPS, lat, lon, direction_label, time.time())
+    result.update(status=status, server_epoch=time.time())
+    return jsonify(result)
+
+
 @app.route("/api/health")
 def health():
     hit = _cache.get("stm_feed")
@@ -600,6 +647,7 @@ def health():
         "timestamp": datetime.now(TZ).isoformat(),
         "stm_key": bool(CONFIG["transit"].get("api_key")),
         "trip_headsigns": len(TRIP_HEADSIGNS),
+        "stops": len(STOPS),
         "stm_feed_age_s": round(time.time() - hit[0], 1) if hit else None,
     })
 
