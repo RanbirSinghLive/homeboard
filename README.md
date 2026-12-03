@@ -7,6 +7,12 @@ A wall-mounted or tablet-displayed web dashboard that shows everything needed to
 - **Real-time Transit Departures** - STM bus and metro departures
 - **BIXI Station Status** - Bike and dock availability
 - **Weather Overview** - Temperature, conditions, wind, precipitation, humidity, air quality (AQI), and sunrise/sunset times
+- **Near me** - tap 📍 Near me and allow location: the stops within ~500 m, the next buses at each, which ones
+  you can still walk to in time, and a "Leave in N min" suggestion. Your position is sent (by POST) to your own
+  server for that one calculation and isn't stored or logged.
+- **Tab follows the clock** - Home → Work from 3 a.m. to noon, Work → Home from noon; a tab you pick sticks until
+  the next switch (`MORNING_HOUR` / `SWITCH_HOUR` in `index.html`). On a phone, departures come first and the
+  Today cards are one row you swipe sideways.
 - **Today strip** - métro line status (STM i3 API), "Should I bike?", toddler outfit for the morning,
   today's calendar events, next garbage / recycling / food-waste pickup (Ville de Montréal Info-collectes open
   data, CC-BY 4.0)
