@@ -5,11 +5,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
-    <meta name="apple-mobile-web-app-title" content="Departure Board">
-    <meta name="theme-color" content="#00cc6a">
+    <meta name="apple-mobile-web-app-title" content="Homeboard">
+    <meta name="theme-color" content="#EEF1F3">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%23EEF1F3'/%3E%3Crect x='22' y='12' width='56' height='38' rx='9' fill='%230A5FC2'/%3E%3Crect x='34' y='25' width='32' height='11' rx='3' fill='%23fff'/%3E%3Crect x='46' y='50' width='8' height='40' rx='4' fill='%2318202B'/%3E%3C/svg%3E">
     <link rel="manifest" href="/manifest.json">
-    <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%23ffffff'/><text x='50' y='70' font-size='60' text-anchor='middle' fill='%2300cc6a'>🚌</text></svg>">
-    <title>Departure Board</title>
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+    <title>Homeboard</title>
     <style>
         * {
             margin: 0;
@@ -868,11 +872,515 @@
                 font-size: 0.75rem;
             }
         }
+
+        /* ===================== v3 look: transit signage, quiet surfaces ===================== */
+        :root {
+            --paper: #EEF1F3;
+            --surface: #FFFFFF;
+            --ink: #18202B;
+            --muted: #5E6A78;
+            --line: #D9DEE3;
+            --signal: #0A5FC2;
+            --live: #138A4E;
+            --late: #C8372D;
+            --early: #9A5B13;
+            --num: 'Barlow Semi Condensed', 'Barlow', -apple-system, system-ui, sans-serif;
+            --text: 'Barlow', -apple-system, system-ui, sans-serif;
+        }
+
+        body {
+            font-family: var(--text);
+            background: var(--paper);
+            color: var(--ink);
+            font-size: 16px;
+            line-height: 1.4;
+            max-width: 1180px;
+            margin: 0 auto;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        :focus-visible {
+            outline: 2px solid var(--signal);
+            outline-offset: 2px;
+        }
+
+        .header {
+            align-items: center;
+            border-bottom: none;
+            margin-bottom: 14px;
+            padding-bottom: 0;
+        }
+
+        h1.brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 1.6rem;
+            font-weight: 600;
+            letter-spacing: -0.01em;
+            color: var(--ink);
+        }
+
+        .brand .mark {
+            width: 18px;
+            height: 24px;
+            flex-shrink: 0;
+        }
+
+        .header-right {
+            flex-direction: row;
+            align-items: baseline;
+            gap: 14px;
+        }
+
+        .current-time {
+            font-family: var(--num);
+            font-size: 1.35rem;
+            font-weight: 600;
+            color: var(--ink);
+            order: 2;
+        }
+
+        .last-updated {
+            font-size: 0.85rem;
+            color: var(--muted);
+            order: 1;
+        }
+
+        .live-toggle {
+            order: 0;
+            font-family: var(--text);
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: var(--live);
+        }
+
+        .live-toggle.off {
+            color: var(--muted);
+        }
+
+        .info-note {
+            color: var(--muted);
+            margin: 0 0 12px;
+        }
+
+        .stale-banner {
+            background: #FFF4E5;
+            border: 1px solid #E8B96A;
+            color: #6B4300;
+            border-radius: 8px;
+        }
+
+        /* Segmented control */
+        .tab-navigation {
+            display: flex;
+            gap: 2px;
+            background: #E1E6EA;
+            border: none;
+            border-radius: 10px;
+            padding: 3px;
+            margin-bottom: 18px;
+            max-width: 420px;
+        }
+
+        .tab-button {
+            flex: 1;
+            font-family: var(--text);
+            font-size: 0.95rem;
+            font-weight: 500;
+            color: var(--muted);
+            background: transparent;
+            border: none;
+            border-radius: 8px;
+            padding: 8px 10px;
+            margin: 0;
+        }
+
+        .tab-button:hover {
+            background: rgba(255, 255, 255, 0.5);
+            color: var(--ink);
+        }
+
+        .tab-button.active {
+            background: var(--surface);
+            color: var(--ink);
+            font-weight: 600;
+            border: none;
+            box-shadow: 0 1px 2px rgba(24, 32, 43, 0.12);
+        }
+
+        .tab-button.active::after {
+            display: none;
+        }
+
+        /* Sections */
+        .dashboard {
+            gap: 14px;
+        }
+
+        .widget {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: 14px;
+            box-shadow: none;
+            padding: 16px 18px;
+        }
+
+        .widget-title {
+            font-size: 1rem;
+            font-weight: 600;
+            text-transform: none;
+            letter-spacing: 0;
+            color: var(--muted);
+            margin-bottom: 6px;
+        }
+
+        /* Departure rows: hairline dividers, no boxes */
+        .transit-item,
+        .transit-item.soon,
+        .transit-item.very-soon {
+            background: transparent;
+            border: none;
+            border-top: 1px solid var(--line);
+            border-radius: 0;
+            margin: 0;
+            padding: 12px 0;
+            gap: 14px;
+        }
+
+        .transit-item:first-child {
+            border-top: none;
+        }
+
+        .transit-route {
+            min-width: 52px;
+            height: auto;
+            justify-content: flex-start;
+        }
+
+        /* Route numbers as sign tiles */
+        .route-badge,
+        .route-badge.route-57,
+        .route-badge.route-71,
+        .route-badge.route-174 {
+            font-family: var(--num);
+            font-size: 1.25rem;
+            font-weight: 700;
+            min-width: 52px;
+            text-align: center;
+            padding: 6px 8px;
+            border-radius: 6px;
+            background: var(--signal);
+            color: #fff;
+            border: none;
+        }
+
+        .route-badge.route-107 {
+            background: var(--surface);
+            color: #6A1B9A;
+            box-shadow: inset 0 0 0 2px #6A1B9A;
+            border: none;
+        }
+
+        .transit-stop,
+        .transit-headsign {
+            color: var(--ink);
+            font-weight: 500;
+            font-size: 0.98rem;
+        }
+
+        .stop-tag {
+            background: var(--paper);
+            color: var(--muted);
+            font-weight: 500;
+            border-radius: 4px;
+        }
+
+        /* The one loud thing: minutes */
+        .transit-time {
+            font-family: var(--num);
+            font-size: 2.1rem;
+            font-weight: 600;
+            line-height: 1;
+            font-variant-numeric: tabular-nums;
+            letter-spacing: -0.01em;
+        }
+
+        .transit-time.live-on-time { color: var(--live) !important; }
+        .transit-time.live-late { color: var(--late) !important; }
+        .transit-time.live-early { color: var(--early) !important; }
+        .transit-time.scheduled { color: var(--ink) !important; }
+
+        .sched-mark {
+            font-family: var(--text);
+            color: var(--muted);
+        }
+
+        .error,
+        .empty {
+            background: transparent;
+            border: none;
+            color: var(--muted);
+            padding: 8px 0;
+            font-size: 0.95rem;
+        }
+
+        /* BIXI + weather */
+        .bixi-item {
+            background: transparent;
+            border-top: 1px solid var(--line);
+            border-radius: 0;
+            margin: 0;
+            padding: 12px 0;
+        }
+
+        .bixi-item:first-child {
+            border-top: none;
+        }
+
+        .bixi-name {
+            font-weight: 500;
+        }
+
+        .bixi-stat-value,
+        .weather-temp,
+        .sun-time-value {
+            font-family: var(--num);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .bixi-stat-value {
+            color: var(--ink);
+            font-weight: 600;
+        }
+
+        .bixi-stat-label,
+        .weather-detail-label,
+        .sun-time-label {
+            text-transform: none;
+            letter-spacing: 0;
+            color: var(--muted);
+        }
+
+        .weather-temp {
+            color: var(--ink);
+            font-weight: 600;
+        }
+
+        .weather-detail {
+            background: transparent;
+            border: none;
+            border-top: 1px solid var(--line);
+            border-radius: 0;
+        }
+
+        /* Today strip */
+        .today-card {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: 12px;
+        }
+
+        .today-card.alert {
+            border-color: var(--late);
+            background: #FDF3F2;
+        }
+
+        .today-label {
+            text-transform: none;
+            letter-spacing: 0;
+            color: var(--muted);
+            font-weight: 600;
+            font-size: 0.85rem;
+        }
+
+        .event-time {
+            font-family: var(--num);
+            color: var(--ink);
+        }
+
+        /* Near me */
+        .near-wrap {
+            max-width: 760px;
+            margin: 0;
+        }
+
+        .near-heading {
+            font-size: 1rem;
+            font-weight: 600;
+            color: var(--muted);
+            margin: 18px 0 6px;
+        }
+
+        .near-suggest {
+            background: var(--surface);
+            color: var(--ink);
+            border: 1px solid var(--line);
+            border-left: 4px solid var(--live);
+            border-radius: 12px;
+            padding: 14px 16px;
+        }
+
+        .near-suggest .big {
+            font-family: var(--num);
+            font-size: 1.7rem;
+            font-weight: 600;
+        }
+
+        .near-suggest .small {
+            color: var(--muted);
+            opacity: 1;
+        }
+
+        .near-group {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            margin-bottom: 8px;
+            padding: 12px 14px;
+        }
+
+        .near-dir {
+            font-weight: 600;
+        }
+
+        .near-stop {
+            color: var(--muted);
+        }
+
+        .near-time .m {
+            font-family: var(--num);
+            font-size: 1.6rem;
+            font-weight: 600;
+            color: var(--ink);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .near-time .l {
+            color: var(--muted);
+        }
+
+        .near-time.missed .m {
+            color: #A9B2BC;
+        }
+
+        .bixi-tile {
+            width: 52px;
+            min-width: 52px;
+            text-align: center;
+            font-family: var(--num);
+            font-weight: 700;
+            font-size: 1.25rem;
+            color: #fff;
+            background: #D52B1E;
+            border-radius: 6px;
+            padding: 6px 0;
+        }
+
+        .near-actions {
+            color: var(--muted);
+        }
+
+        .suggest-line {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin: 8px 0 6px;
+            font-weight: 600;
+            font-size: 1.05rem;
+        }
+
+        .suggest-line .route-badge {
+            font-size: 1.05rem;
+            min-width: 44px;
+            padding: 4px 6px;
+        }
+
+        .dashboard {
+            align-items: start;
+        }
+
+        .near-today {
+            margin-top: 18px;
+        }
+
+        .near-foot {
+            color: var(--muted);
+            font-size: 0.8rem;
+            margin-top: 14px;
+        }
+
+        .btn {
+            background: var(--signal);
+            font-family: var(--text);
+            font-weight: 600;
+            border-radius: 10px;
+        }
+
+        .btn.secondary {
+            background: var(--surface);
+            color: var(--ink);
+            border: 1px solid var(--line);
+        }
+
+        @media (max-width: 768px) {
+            body {
+                padding: 14px;
+                padding-top: max(14px, env(safe-area-inset-top));
+            }
+
+            h1.brand {
+                font-size: 1.35rem;
+            }
+
+            .header-right {
+                gap: 10px;
+            }
+
+            .last-updated {
+                display: none;
+            }
+
+            .tab-navigation {
+                max-width: none;
+            }
+
+            .tab-button {
+                font-size: 0.92rem;
+                padding: 8px 4px;
+            }
+
+            .widget {
+                padding: 12px 14px;
+            }
+
+            .transit-time {
+                font-size: 1.85rem;
+            }
+
+            .near-time .m {
+                font-size: 1.35rem;
+            }
+
+            .route-badge,
+            .bixi-tile {
+                min-width: 46px;
+                width: auto;
+                font-size: 1.1rem;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            * {
+                transition: none !important;
+                animation: none !important;
+            }
+        }
     </style>
 </head>
 <body>
     <div class="header">
-        <h1>🚌 Departure Board</h1>
+        <h1 class="brand"><svg class='mark' viewBox='0 0 24 32' aria-hidden='true'><rect x='2' y='1' width='20' height='13' rx='3' fill='#0A5FC2'/><rect x='6' y='5.5' width='12' height='4' rx='1' fill='#fff'/><rect x='11' y='14' width='2' height='17' rx='1' fill='#18202B'/></svg><span>homeboard</span></h1>
         <div class="header-right">
             <div class="current-time" id="currentTime">--:--:--</div>
             <div class="last-updated" id="lastUpdated">Loading...</div>
@@ -884,13 +1392,17 @@
     <div class="info-note" id="infoNote">⏱ Timetable times: STM's live feed can't be reached from the server, so buses show when they're scheduled, not where they are.</div>
 
     <div class="tab-navigation">
-        <button class="tab-button active" data-tab="home-work">Home → Work</button>
-        <button class="tab-button" data-tab="work-home">Work → Home</button>
-        <button class="tab-button" data-tab="near">📍 Near me</button>
+        <button class="tab-button active" data-tab="near">Near me</button>
+        <button class="tab-button" data-tab="home-work">To work</button>
+        <button class="tab-button" data-tab="work-home">Home</button>
     </div>
 
     <div class="tabs-container" id="tabsContainer">
-        <div class="tab-content active" id="home-work-tab">
+        <div class="tab-content active" id="near-tab">
+            <div class="near-wrap" id="nearContent"></div>
+        </div>
+
+        <div class="tab-content" id="home-work-tab">
             <div class="dashboard" id="dashboard-home-work">
                 <div class="loading">Loading dashboard data...</div>
             </div>
@@ -902,9 +1414,6 @@
             </div>
         </div>
 
-        <div class="tab-content" id="near-tab">
-            <div class="near-wrap" id="nearContent"></div>
-        </div>
     </div>
 
     <script>
@@ -1045,7 +1554,7 @@
                     <li class="bixi-item">
                         <div>
                             <div class="bixi-name">${esc(station.name || `Station ${station.station_id}`)}</div>
-                            ${station.ebikes_available ? `<div class="ebike-note">⚡ ${station.ebikes_available} e-bike${station.ebikes_available === 1 ? '' : 's'}</div>` : ''}
+                            ${station.ebikes_available ? `<div class="ebike-note">${station.ebikes_available} electric</div>` : ''}
                             ${station.is_renting === false ? '<div class="ebike-note">Not renting</div>' : ''}
                         </div>
                         <div class="bixi-stats">
@@ -1107,23 +1616,23 @@
                 </div>
                 <div class="weather-details">
                     <div class="weather-detail">
-                        <div class="weather-detail-label">🌡️ Feels Like</div>
+                        <div class="weather-detail-label">Feels like</div>
                         <div class="weather-detail-value">${Math.round(weather.feels_like || 0)}${weather.units?.temperature || '°C'}</div>
                     </div>
                     <div class="weather-detail">
-                        <div class="weather-detail-label">💨 Wind</div>
+                        <div class="weather-detail-label">Wind</div>
                         <div class="weather-detail-value">${Math.round(weather.wind_speed || 0)} ${weather.units?.wind_speed || 'km/h'}</div>
                     </div>
                     <div class="weather-detail">
-                        <div class="weather-detail-label">🌧️ Precip. next 3 h</div>
+                        <div class="weather-detail-label">Rain or snow, next 3 h</div>
                         <div class="weather-detail-value">${weather.precipitation_probability || 0}%</div>
                     </div>
                     <div class="weather-detail">
-                        <div class="weather-detail-label">🌡️ Temp in 3 Hours</div>
+                        <div class="weather-detail-label">In 3 hours</div>
                         <div class="weather-detail-value">${weather.temp_3h !== null && weather.temp_3h !== undefined ? Math.round(weather.temp_3h) + (weather.units?.temperature || '°C') : 'N/A'}</div>
                     </div>
-                    ${aqiDisplay ? aqiDisplay.replace('Air Quality', '🌬️ Air Quality') : ''}
-                    ${sunDisplay ? sunDisplay.replace('Sunrise / Sunset', '🌅 Sunrise / Sunset') : ''}
+                    ${aqiDisplay ? aqiDisplay.replace('Air Quality', 'Air quality') : ''}
+                    ${sunDisplay ? sunDisplay.replace('Sunrise / Sunset', 'Sunrise and sunset') : ''}
                 </div>
             `;
         }
@@ -1171,47 +1680,30 @@
             return `<div class="today-card ${down.length ? 'alert' : ''}"><div class="today-label">Métro</div><div class="metro-lines">${dots}</div>${text}</div>`;
         }
 
-        function renderBike(advice) {
-            if (!advice || advice.verdict === 'unknown') return '';
-            const word = {yes: 'Yes, bike', maybe: 'Maybe', no: 'No, take transit'}[advice.verdict] || advice.verdict;
-            return `<div class="today-card"><div class="today-label">Should I bike?</div>
-                <div class="today-main verdict-${esc(advice.verdict)}">${word}</div>
-                <div class="today-sub">${(advice.reasons || []).map(esc).join(' · ')}</div></div>`;
-        }
 
         function renderOutfit(o) {
             if (!o) return '';
-            return `<div class="today-card"><div class="today-label">👶 ${esc(o.when)} · feels ${o.feels_like}°</div>
+            return `<div class="today-card"><div class="today-label">What to wear, ${esc(o.when.toLowerCase())}: feels like ${o.feels_like}°</div>
                 <div class="today-sub" style="margin-top:0">${esc(o.outfit)}</div>
                 ${o.extra ? `<div class="today-sub"><strong>${esc(o.extra)}</strong></div>` : ''}</div>`;
         }
 
-        function renderPickups(pickups) {
-            if (!pickups || !pickups.length) return '';
-            const soon = pickups.some(p => p.next === 'Today' || p.next === 'Tomorrow');
-            const rows = pickups.map(p => {
-                const when = p.next ? (p.every_other_week ? `${p.next}*` : p.next) : '—';
-                return `<div class="today-sub" title="${esc(p.message)}"><strong>${esc(p.label)}:</strong> ${esc(when)}${p.days.length ? ` <span style="color:#888">(${p.days.map(esc).join(', ')})</span>` : ''}</div>`;
-            }).join('');
-            const note = pickups.some(p => p.every_other_week) ? '<div class="today-sub" style="color:#888">* every other week; check the city calendar</div>' : '';
-            return `<div class="today-card ${soon ? 'alert' : ''}"><div class="today-label">🗑️ Pickup</div>${rows}${note}</div>`;
-        }
 
         function renderCalendar(events, status) {
             if (status === 'off') return '';
             if (status === 'error' || !events) {
-                return `<div class="today-card"><div class="today-label">📅 Today</div><div class="today-sub">Calendar unavailable</div></div>`;
+                return `<div class="today-card"><div class="today-label">Today</div><div class="today-sub">Calendar unavailable</div></div>`;
             }
             const rows = events.length ? events.slice(0, 6).map(e => `<div class="event"><span class="event-time">${e.all_day ? 'All day' : esc(e.start)}</span><span>${esc(e.title)}</span></div>`).join('')
                 : '<div class="today-sub">Nothing else today</div>';
-            return `<div class="today-card"><div class="today-label">📅 Today</div>${rows}</div>`;
+            return `<div class="today-card"><div class="today-label">Today</div>${rows}</div>`;
         }
 
         function renderToday(data, direction) {
             const t = data.today || {};
             const src = data.sources || {};
-            const bike = direction === 'home' ? t.bike?.to_home : t.bike?.to_work;
-            return `<div class="today">${renderMetro(t.metro, src.metro)}${renderBike(bike)}${direction === 'work' ? renderOutfit(t.outfit) : ''}${renderCalendar(t.calendar, src.calendar)}${renderPickups(t.pickups)}</div>`;
+            const cards = `${renderMetro(t.metro, src.metro)}${direction !== 'home' ? renderOutfit(t.outfit) : ''}${renderCalendar(t.calendar, src.calendar)}`;
+            return cards.trim() ? `<div class="today">${cards}</div>` : '';
         }
 
         // Render dashboard from data
@@ -1221,6 +1713,7 @@
             const lastUpdated = document.getElementById('lastUpdated');
 
             const src = data.sources || {};
+            if (currentTab === 'near' && nearData) setTimeout(renderNear, 0);
             document.getElementById('infoNote').classList.toggle('show', src.stm === 'scheduled');
             const updated = data.last_updated ? new Date(data.last_updated) : new Date();
             lastUpdated.textContent = `Updated ${updated.toLocaleTimeString('en-CA', {hour: '2-digit', minute: '2-digit', hour12: false})}`;
@@ -1229,23 +1722,23 @@
             dashboardHomeWork.innerHTML = `
                 ${renderToday(data, 'work')}
                 <div class="widget dep">
-                    <div class="widget-title">Transit Departures</div>
+                    <div class="widget-title">First bus</div>
                     ${renderTransit(data.transit?.departures || [], src.stm)}
                 </div>
 
+                <div class="widget dep">
+                    <div class="widget-title">Then the 174</div>
+                    ${renderTransit(data.step2?.departures || [], src.stm)}
+                </div>
+
                 <div class="widget">
-                    <div class="widget-title">BIXI Stations</div>
+                    <div class="widget-title">BIXI</div>
                     ${renderBixi(data.bixi?.stations || [], src.bixi)}
                 </div>
 
                 <div class="widget">
                     <div class="widget-title">Weather</div>
                     ${renderWeather(data.weather)}
-                </div>
-
-                <div class="widget dep">
-                    <div class="widget-title">Step 2</div>
-                    ${renderTransit(data.step2?.departures || [], src.stm)}
                 </div>
             `;
 
@@ -1254,17 +1747,17 @@
             dashboardWorkHome.innerHTML = `
                 ${renderToday(data, 'home')}
                 <div class="widget dep">
-                    <div class="widget-title">Bus 1 (174 Air Canada)</div>
+                    <div class="widget-title">First bus</div>
                     ${renderTransit(data.workHome?.bus1 || [], src.stm)}
                 </div>
 
                 <div class="widget dep">
-                    <div class="widget-title">Bus 2 (57 Southbound)</div>
+                    <div class="widget-title">Then the 57</div>
                     ${renderTransit(data.workHome?.bus2 || [], src.stm)}
                 </div>
 
                 <div class="widget">
-                    <div class="widget-title">BIXI Stations</div>
+                    <div class="widget-title">BIXI</div>
                     ${renderBixi(bixiStationsReversed, src.bixi)}
                 </div>
 
@@ -1600,8 +2093,9 @@
                 const leave = mins(s.arrival_epoch) - s.walk_min;
                 const when = leave <= 0 ? 'Leave now' : `Leave in ${leave} min`;
                 suggestion = `<div class="near-suggest">
-                    <div class="big">${when}: ${esc(s.route_number)}${s.direction ? ' ' + esc(s.direction) : ''}</div>
-                    <div class="small">${esc(s.stop_name)} · ${s.walk_min} min walk · bus at ${esc(s.arrival_time)}</div>
+                    <div class="big">${when}</div>
+                    <div class="suggest-line">${getRouteBadge(s.route_number)}<span>${s.direction ? esc(s.direction) : ''}</span></div>
+                    <div class="small">From ${esc(s.stop_name)}, ${s.walk_min} min walk. Bus at ${esc(s.arrival_time)}.</div>
                 </div>`;
             }
 
@@ -1617,29 +2111,49 @@
                     <div class="transit-route">${getRouteBadge(g.route_number)}</div>
                     <div class="near-info">
                         <div class="near-dir">${esc(g.direction || '')}</div>
-                        <div class="near-stop">${esc(g.stop_name)} · ${g.distance_m} m · ${g.walk_min} min walk</div>
+                        <div class="near-stop">${esc(g.stop_name)}, ${g.distance_m} m, ${g.walk_min} min walk</div>
                     </div>
                     <div class="near-times">${times}</div>
                 </div>`;
             }).join('');
 
-            nearEl().innerHTML = header + suggestion + (groups || '<div class="near-empty">No buses due at the stops around you in the next hour.</div>')
-                + '<div style="color:#999;font-size:0.8rem;text-align:center;margin-top:8px">Greyed-out times leave before you could walk there. ⏱ = timetable, not live.</div>';
+            let bixi = '';
+            if (d.bixi && d.bixi.length) {
+                bixi = '<h2 class="near-heading">BIXI</h2>' + d.bixi.map(b => `<div class="near-group bixi-near">
+                    <div class="bixi-tile" aria-hidden="true">B</div>
+                    <div class="near-info">
+                        <div class="near-dir">${esc(b.name)}</div>
+                        <div class="near-stop">${b.distance_m} m, ${b.walk_min} min walk${b.renting ? '' : '. Not renting right now'}</div>
+                    </div>
+                    <div class="near-times">
+                        <div class="near-time ${b.bikes ? '' : 'missed'}"><div class="m">${b.bikes}</div><div class="l">bike${b.bikes === 1 ? '' : 's'}</div></div>
+                        <div class="near-time"><div class="m">${b.ebikes}</div><div class="l">electric</div></div>
+                        <div class="near-time ${b.docks ? '' : 'missed'}"><div class="m">${b.docks}</div><div class="l">dock${b.docks === 1 ? '' : 's'}</div></div>
+                    </div>
+                </div>`).join('');
+            }
+            const today = cachedData ? renderToday(cachedData, 'near') : '';
+
+            nearEl().innerHTML = header + suggestion
+                + '<h2 class="near-heading">Buses</h2>'
+                + (groups || '<div class="near-empty">No buses due at the stops around you in the next hour.</div>')
+                + bixi
+                + (today ? '<div class="near-today">' + today + '</div>' : '')
+                + '<p class="near-foot">Struck-through times leave before you could walk there. ⏱ marks timetable times, not live ones.</p>';
             document.getElementById('nearRefresh').addEventListener('click', () => refreshNear(true));
         }
 
         // Tab switching functionality
         let currentTab = 'home-work';
-        const tabs = ['home-work', 'work-home', 'near'];
+        const tabs = ['near', 'home-work', 'work-home'];
 
-        // Home -> Work from 3 a.m. until noon, Work -> Home from noon until 3 a.m.
-        // A tab you pick yourself sticks until the next switch time.
+        // Near me is the default. A tab you pick yourself sticks until the next switch time
+        // (3 a.m. or noon), then the board goes back to Near me.
         const MORNING_HOUR = 3;
         const SWITCH_HOUR = 12;
 
-        function scheduledTab(d = new Date()) {
-            const h = d.getHours();
-            return h >= MORNING_HOUR && h < SWITCH_HOUR ? 'home-work' : 'work-home';
+        function scheduledTab() {
+            return 'near';
         }
 
         function nextSwitch(d = new Date()) {
