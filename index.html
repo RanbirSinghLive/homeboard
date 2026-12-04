@@ -1435,6 +1435,27 @@
             }
         }
 
+
+        /* Phones: Today cards stacked full width (no sideways strip, nothing cut off at the edge) */
+        @media (max-width: 768px) {
+            .today {
+                display: grid;
+                grid-template-columns: 1fr;
+                gap: 8px;
+                overflow: visible;
+                scroll-snap-type: none;
+                padding-bottom: 0;
+            }
+
+            .today-card {
+                width: 100%;
+                height: auto;
+                max-height: none;
+                overflow: visible;
+                flex: none;
+            }
+        }
+
         @media (prefers-reduced-motion: reduce) {
             * {
                 transition: none !important;
