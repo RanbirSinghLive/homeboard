@@ -639,10 +639,13 @@ def get_weather() -> Optional[Dict]:
 # ----------------------------------------------------------------------------------------------------
 
 def get_metro():
-    if not CONFIG["transit"].get("realtime", True):
-        return None
-    return cached("metro", 60, lambda: extras.fetch_metro_status(HTTP, CONFIG["transit"].get("api_key")),
-                  fail_ttl=300)
+    """Métro status from STM's API, or else from the service-updates page on www.stm.info."""
+    if CONFIG["transit"].get("realtime", True) and CONFIG["transit"].get("api_key"):
+        api = cached("metro", 60, lambda: extras.fetch_metro_status(HTTP, CONFIG["transit"].get("api_key")),
+                     fail_ttl=300)
+        if api is not None:
+            return api
+    return cached("metro_site", 120, lambda: extras.fetch_stm_site_status(HTTP), fail_ttl=300)
 
 
 def get_calendar():
@@ -689,9 +692,7 @@ def build_dashboard() -> Dict:
         "weather": weather or {},
         "today": build_today(weather_full, metro, calendar),
         "sources": {
-            "metro": "no_key" if not CONFIG["transit"].get("api_key") else
-                     "off" if not CONFIG["transit"].get("realtime", True) else
-                     ("ok" if metro is not None else "error"),
+            "metro": "ok" if metro is not None else "error",
             "calendar": "off" if not CONFIG["calendar_urls"] else ("ok" if calendar is not None else "error"),
             "stm": stm_status,
             "bixi": "ok" if bixi is not None else "error",
