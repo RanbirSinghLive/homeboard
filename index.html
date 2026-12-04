@@ -1370,6 +1370,71 @@
             }
         }
 
+
+        /* Even rows: every Near me row the same height, numbers in one aligned column */
+        .near-group {
+            display: grid;
+            grid-template-columns: 52px minmax(0, 1fr) 156px;
+            align-items: center;
+            gap: 12px;
+            min-height: 74px;
+        }
+
+        .near-group .transit-route,
+        .near-group .bixi-tile {
+            justify-self: start;
+        }
+
+        .near-dir,
+        .near-stop {
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .near-times {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 4px;
+            justify-items: center;
+        }
+
+        .near-time {
+            min-width: 0;
+            width: 100%;
+        }
+
+        @media (max-width: 768px) {
+            .near-group {
+                grid-template-columns: 46px minmax(0, 1fr) 132px;
+                gap: 10px;
+                padding: 10px 12px;
+            }
+
+            .today {
+                align-items: stretch;
+            }
+
+            .today-card {
+                height: 128px;
+            }
+        }
+
+
+        .near-group.bus-near {
+            grid-template-columns: 52px minmax(0, 1fr) 104px;
+        }
+
+        .bus-near .near-times {
+            grid-template-columns: repeat(2, 1fr);
+        }
+
+        @media (max-width: 768px) {
+            .near-group.bus-near {
+                grid-template-columns: 46px minmax(0, 1fr) 92px;
+            }
+        }
+
         @media (prefers-reduced-motion: reduce) {
             * {
                 transition: none !important;
@@ -2100,20 +2165,22 @@
             }
 
             const groups = (d.groups || []).map(g => {
-                const times = g.departures.filter(x => x.arrival_epoch > nowS - 30).map(x => {
+                const times = g.departures.filter(x => x.arrival_epoch > nowS - 30).slice(0, 2).map(x => {
                     const m = mins(x.arrival_epoch);
                     const missed = m < g.walk_min;
                     return `<div class="near-time ${missed ? 'missed' : ''}" title="${esc(x.arrival_time)}${x.is_live ? ' (live)' : ' (scheduled)'}">
                         <div class="m">${m === 0 ? 'Now' : m}</div><div class="l">${m === 0 ? '' : 'min'}${x.is_live ? '' : ' ⏱'}</div></div>`;
                 }).join('');
                 if (!times) return '';
-                return `<div class="near-group">
+                const shown = (times.match(/class="near-time/g) || []).length;
+                const pad = '<div class="near-time"></div>'.repeat(Math.max(0, 2 - shown));
+                return `<div class="near-group bus-near">
                     <div class="transit-route">${getRouteBadge(g.route_number)}</div>
                     <div class="near-info">
                         <div class="near-dir">${esc(g.direction || '')}</div>
-                        <div class="near-stop">${esc(g.stop_name)}, ${g.distance_m} m, ${g.walk_min} min walk</div>
+                        <div class="near-stop">${g.walk_min} min walk to ${esc(g.stop_name)}</div>
                     </div>
-                    <div class="near-times">${times}</div>
+                    <div class="near-times">${pad}${times}</div>
                 </div>`;
             }).join('');
 
@@ -2123,7 +2190,7 @@
                     <div class="bixi-tile" aria-hidden="true">B</div>
                     <div class="near-info">
                         <div class="near-dir">${esc(b.name)}</div>
-                        <div class="near-stop">${b.distance_m} m, ${b.walk_min} min walk${b.renting ? '' : '. Not renting right now'}</div>
+                        <div class="near-stop">${b.renting ? `${b.walk_min} min walk, ${b.distance_m} m` : 'Not renting right now'}</div>
                     </div>
                     <div class="near-times">
                         <div class="near-time ${b.bikes ? '' : 'missed'}"><div class="m">${b.bikes}</div><div class="l">bike${b.bikes === 1 ? '' : 's'}</div></div>
