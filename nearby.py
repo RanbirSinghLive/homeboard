@@ -117,3 +117,29 @@ def nearby_departures(feed, stops: Dict[str, list], lat: float, lon: float,
                       "stop_name": first["stop_name"], "walk_min": first["walk_min"],
                       "arrival_epoch": d["arrival_epoch"], "arrival_time": d["arrival_time"]}
     return {"stops": len(near), "groups": out, "suggestion": suggestion}
+
+
+def nearest_bixi(info: Dict[str, Dict], status: List[Dict], lat: float, lon: float,
+                 radius_m: int = 600, fallback_m: int = 1500, limit: int = 4) -> List[Dict]:
+    """BIXI stations around you with bikes, e-bikes and free docks, nearest first."""
+    found = []
+    for st in status:
+        sid = str(st.get("station_id"))
+        i = info.get(sid)
+        if not i or i.get("lat") is None or i.get("lon") is None:
+            continue
+        d = distance_m(lat, lon, float(i["lat"]), float(i["lon"]))
+        if d > fallback_m:
+            continue
+        bikes = int(st.get("num_bikes_available") or 0)
+        ebikes = int(st.get("num_ebikes_available") or 0)
+        found.append({
+            "station_id": sid, "name": i.get("name") or f"Station {sid}",
+            "distance_m": round(d), "walk_min": walk_minutes(d),
+            "bikes": bikes, "ebikes": min(ebikes, bikes),  # total bikes, and how many of them are electric
+            "docks": int(st.get("num_docks_available") or 0),
+            "renting": bool(st.get("is_renting", 1)), "returning": bool(st.get("is_returning", 1)),
+        })
+    found.sort(key=lambda s: s["distance_m"])
+    close = [s for s in found if s["distance_m"] <= radius_m]
+    return (close or found[:3])[:limit]

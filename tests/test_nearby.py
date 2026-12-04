@@ -80,3 +80,17 @@ def test_parse_gtfs_static_reads_stops_and_skips_stations():
     data = app.parse_gtfs_static(zb.getvalue())
     assert data["headsigns"] == {"t1": "Nord"}
     assert list(data["stops"]) == ["52886"] and data["stops"]["52886"][0] == "Centre / Charlevoix"
+
+
+def test_nearest_bixi():
+    info = {"1": {"name": "Centre / Charlevoix", "lat": 45.4790, "lon": -73.5694},
+            "2": {"name": "Far", "lat": 45.5100, "lon": -73.5600},
+            "3": {"name": "Wellington / Island", "lat": 45.4760, "lon": -73.5690}}
+    status = [{"station_id": "1", "num_bikes_available": 5, "num_ebikes_available": 2, "num_docks_available": 9, "is_renting": 1},
+              {"station_id": "2", "num_bikes_available": 9, "num_docks_available": 1},
+              {"station_id": 3, "num_bikes_available": 0, "num_docks_available": 20, "is_renting": 0},
+              {"station_id": "4", "num_bikes_available": 1}]
+    out = nearby.nearest_bixi(info, status, *HERE)
+    assert [s["station_id"] for s in out] == ["1", "3"]
+    assert out[0]["bikes"] == 5 and out[0]["ebikes"] == 2 and out[0]["walk_min"] == 2
+    assert out[1]["renting"] is False

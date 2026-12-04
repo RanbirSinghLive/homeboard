@@ -477,11 +477,13 @@ BIXI_STATUS_URL = "https://gbfs.velobixi.com/gbfs/en/station_status.json"
 BIXI_INFO_URL = "https://gbfs.velobixi.com/gbfs/en/station_information.json"
 
 
-def fetch_bixi_names() -> Optional[Dict[str, str]]:
+def fetch_bixi_info() -> Optional[Dict[str, Dict]]:
+    """station_id -> {name, lat, lon}."""
     try:
         r = HTTP.get(BIXI_INFO_URL, timeout=10)
         r.raise_for_status()
-        return {str(s["station_id"]): s.get("name", "") for s in r.json()["data"]["stations"]}
+        return {str(s["station_id"]): {"name": s.get("name", ""), "lat": s.get("lat"), "lon": s.get("lon")}
+                for s in r.json()["data"]["stations"]}
     except Exception as e:
         logger.error("BIXI station info error: %s", e)
         return None
@@ -501,7 +503,8 @@ def bixi_stations(station_ids: List[str]) -> Optional[List[Dict]]:
     status = cached("bixi_status", 60, fetch_bixi_status)
     if status is None:
         return None
-    names = cached("bixi_names", 24 * 3600, fetch_bixi_names) or {}
+    info = cached("bixi_info", 24 * 3600, fetch_bixi_info) or {}
+    names = {sid: i["name"] for sid, i in info.items()}
     by_id = {str(s.get("station_id")): s for s in status}
     out = []
     for sid in map(str, station_ids):  # keep the configured order
@@ -646,21 +649,7 @@ def get_calendar():
     return cached("calendar", 300, lambda: extras.fetch_calendar(HTTP, CONFIG["calendar_urls"]))
 
 
-def compute_pickups():
-    loc = CONFIG["location"]
-    layers = extras.load_collection_geojsons(HTTP, os.path.join(DATA_DIR, "collectes"))
-    return extras.pickups_for(layers, loc["lat"], loc["lon"], datetime.now(TZ).date()) if layers else None
-
-
-def get_pickups():
-    # Keyed by date so "Today"/"Tomorrow" roll over at midnight.
-    return cached(f"pickups_{datetime.now(TZ).date()}", 6 * 3600, compute_pickups)
-
-
-def build_today(weather_full: Optional[Dict], bixi: Optional[List[Dict]], metro, calendar, pickups) -> Dict:
-    stations = bixi or []
-    first, last = (stations[0], stations[-1]) if stations else (None, None)
-    w = {k: v for k, v in (weather_full or {}).items() if k != "_hourly"}
+def build_today(weather_full: Optional[Dict], metro, calendar) -> Dict:
 
     def safe(fn, *args):  # one card failing must never take the board down
         try:
@@ -672,11 +661,8 @@ def build_today(weather_full: Optional[Dict], bixi: Optional[List[Dict]], metro,
     hourly = (weather_full or {}).get("_hourly") or []
     return {
         "metro": metro,
-        "bike": {"to_work": safe(extras.bike_advice, w, first, last),
-                 "to_home": safe(extras.bike_advice, w, last, first)},
         "outfit": safe(extras.toddler_outfit, hourly, datetime.now(TZ)) if hourly else None,
         "calendar": calendar,
-        "pickups": pickups,
     }
 
 
@@ -690,13 +676,8 @@ def build_dashboard() -> Dict:
     f_weather = _pool.submit(get_weather)
     f_metro = _pool.submit(get_metro)
     f_cal = _pool.submit(get_calendar)
-    f_pick = _pool.submit(get_pickups)
     (feed, stm_status), bixi, weather = f_feed.result(), f_bixi.result(), f_weather.result()
     metro, calendar = f_metro.result(), f_cal.result()
-    try:  # the first run downloads the city's collection maps; don't hold the board for it
-        pickups = f_pick.result(timeout=5)
-    except Exception:
-        pickups = None
     weather_full = _cache.get("weather", (0, None))[1]
     now = time.time()
     dep = lambda name: departures_for(feed, panels[name], now)  # noqa: E731
@@ -706,13 +687,12 @@ def build_dashboard() -> Dict:
         "workHome": {"bus1": dep("bus1"), "bus2": dep("bus2")},
         "bixi": {"stations": bixi or []},
         "weather": weather or {},
-        "today": build_today(weather_full, bixi, metro, calendar, pickups),
+        "today": build_today(weather_full, metro, calendar),
         "sources": {
             "metro": "no_key" if not CONFIG["transit"].get("api_key") else
                      "off" if not CONFIG["transit"].get("realtime", True) else
                      ("ok" if metro is not None else "error"),
             "calendar": "off" if not CONFIG["calendar_urls"] else ("ok" if calendar is not None else "error"),
-            "pickups": "ok" if pickups is not None else "error",
             "stm": stm_status,
             "bixi": "ok" if bixi is not None else "error",
             "weather": "ok" if weather is not None else "error",
@@ -775,6 +755,13 @@ def api_nearby():
             "no_key" if not CONFIG["transit"].get("api_key") else "error")
     result = nearby.nearby_departures(feed, STOPS, lat, lon, direction_label, time.time())
     result.update(status=status, server_epoch=time.time(), stop_keys=near_keys)
+    try:
+        status_rows = cached("bixi_status", 60, fetch_bixi_status)
+        info = cached("bixi_info", 24 * 3600, fetch_bixi_info)
+        result["bixi"] = nearby.nearest_bixi(info or {}, status_rows or [], lat, lon) if status_rows else None
+    except Exception as e:
+        logger.error("Nearby BIXI failed: %s", e)
+        result["bixi"] = None
     return jsonify(result)
 
 
@@ -855,6 +842,11 @@ def health():
 @app.route("/")
 def index():
     return send_from_directory(BASE_DIR, "index.html")
+
+
+@app.route("/icons/<path:name>")
+def icons(name):
+    return send_from_directory(os.path.join(BASE_DIR, "icons"), name, max_age=7 * 86400)
 
 
 @app.route("/manifest.json")
