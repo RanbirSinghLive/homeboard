@@ -107,3 +107,31 @@ def test_pickups_point_in_polygon_and_days():
     assert "<b>" not in out["garbage"]["message"]
     assert out["recycling"]["next"] == "Today"
     assert out["food"]["days"] == ["Mon", "Thu"] and out["food"]["every_other_week"]
+
+
+ICONS = ('<li class="metro"><span><img src="/sites/all/themes/stm/images/metro_line_1.svg" alt="Line 1 - Green">'
+         '<img src="/x/metro_line_2.svg" alt="Line 2 - Orange"><img src="/x/metro_line_4.svg" alt="Line 4 - Yellow">'
+         '<img src="/x/metro_line_5.svg" alt="Line 5 - Blue"></span>')
+
+
+def test_stm_site_all_normal():
+    page = "<html><body><ul>" + ICONS + "<p>Normal métro service</p></li><li>Please allow a few seconds</li></ul></body></html>"
+    lines = extras.parse_stm_site_status(page)
+    assert [l["line"] for l in lines] == ["1", "2", "4", "5"] and all(l["ok"] for l in lines)
+
+
+def test_stm_site_one_line_disrupted():
+    page = ('<ul><li><img src="/x/metro_line_1.svg" alt="Line 1 - Green"><span>Normal métro service</span></li>'
+            '<li><img src="/x/metro_line_2.svg" alt="Line 2 - Orange"><span>Service interruption between '
+            'Lionel-Groulx and Snowdon stations. Expected resumption: 9:30 p.m.</span></li>'
+            '<li><img src="/x/metro_line_4.svg" alt=""><span>Normal métro service</span></li>'
+            '<li><img src="/x/metro_line_5.svg" alt=""><span>Normal métro service</span></li></ul>')
+    lines = {l["line"]: l for l in extras.parse_stm_site_status(page)}
+    assert lines["1"]["ok"] and lines["4"]["ok"] and lines["5"]["ok"]
+    assert not lines["2"]["ok"] and lines["2"]["message"].startswith("Service interruption between Lionel-Groulx")
+
+
+def test_stm_site_unexpected_shape_returns_none():
+    assert extras.parse_stm_site_status("<html>no metro here</html>") is None
+    only_two = '<img src="metro_line_1.svg"><p>Normal métro service</p><img src="metro_line_2.svg"><p>Normal métro service</p>'
+    assert extras.parse_stm_site_status(only_two) is None

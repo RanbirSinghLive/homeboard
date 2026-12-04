@@ -91,6 +91,64 @@ def fetch_metro_status(http, api_key: str) -> Optional[List[Dict]]:
         return None
 
 
+# Fallback: STM's public "service updates" page on www.stm.info (reachable when api.stm.info isn't).
+STM_SITE_STATUS_URL = "https://www.stm.info/en/info/service-updates/metro"
+_LINE_IMG = re.compile(r"<img[^>]*metro_line_(\d)[^>]*>", re.I)
+
+
+def parse_stm_site_status(page: str) -> Optional[List[Dict]]:
+    """Read the métro status from STM's page. Each line appears as an icon (metro_line_N.svg) followed by
+    its status sentence; several icons in a row share the sentence after them ("Normal métro service").
+    Returns None when the page doesn't have the expected shape, so the card stays hidden rather than wrong."""
+    first = page.find("metro_line_")
+    if first < 0:
+        return None
+    chunk = page[max(0, page.rfind("<", 0, first) - 2000):first + 8000]
+    chunk = _LINE_IMG.sub(lambda m: f"\n[[L{m.group(1)}]]", chunk)
+    chunk = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", chunk)
+    chunk = re.sub(r"(?i)<br\s*/?>|</(p|li|div|h\d|ul|section)>", "\n", chunk)
+    text = html.unescape(re.sub(r"<[^>]+>", " ", chunk))
+    parts = re.split(r"\[\[L(\d)\]\]", text)
+    # parts = [before, line, after, line, after, ...]
+    statuses: Dict[str, str] = {}
+    pending: List[str] = []
+    for i in range(1, len(parts) - 1, 2):
+        line, after = parts[i], parts[i + 1]
+        if line not in METRO_LINES:
+            continue
+        pending.append(line)
+        sentence = next((ln.strip() for ln in after.split("\n") if ln.strip()), "")
+        sentence = re.sub(r"\s+", " ", sentence)[:280]
+        if sentence:
+            for ln in pending:
+                statuses.setdefault(ln, sentence)
+            pending = []
+    if not statuses:
+        return None
+    out = []
+    for line, (name, colour) in METRO_LINES.items():
+        msg = statuses.get(line)
+        if msg is None:
+            return None  # a line we couldn't read: don't guess
+        ok = "normal" in _fold(msg)
+        out.append({"line": line, "name": name, "colour": colour, "ok": ok,
+                    "message": "Normal service" if ok else msg})
+    return out
+
+
+def fetch_stm_site_status(http) -> Optional[List[Dict]]:
+    try:
+        r = http.get(STM_SITE_STATUS_URL, timeout=10, headers={"Accept-Language": "en"})
+        r.raise_for_status()
+        parsed = parse_stm_site_status(r.text)
+        if parsed is None:
+            logger.warning("STM métro page: status not found in the page (layout changed?)")
+        return parsed
+    except Exception as e:
+        logger.error("STM métro page error: %s", e)
+        return None
+
+
 # ----------------------------------------------------------------------------------------------------
 # Weather-derived advice
 # ----------------------------------------------------------------------------------------------------
