@@ -1456,6 +1456,19 @@
             }
         }
 
+
+        /* Phones: every section spans the full width (align-items:start above only meant "don't stretch tall") */
+        @media (max-width: 768px) {
+            .dashboard {
+                align-items: stretch;
+            }
+
+            .dashboard > .widget,
+            .dashboard > .today {
+                width: 100%;
+            }
+        }
+
         @media (prefers-reduced-motion: reduce) {
             * {
                 transition: none !important;
@@ -1610,7 +1623,7 @@
                 const minutes = minutesUntil(dep);
                 const urgencyClass = getUrgencyClass(minutes);
                 const etaStatusClass = getEtaStatusClass(dep);
-                const stopTag = dep.stop_name ? `<span class="stop-tag">${esc(dep.stop_name)}</span>` : '';
+                const stopTag = dep.stop_name ? `<span class="stop-tag">${esc(String(dep.stop_name).replace(/^Dep:\s*/, 'From '))}</span>` : '';
                 return `
                     <li class="transit-item ${urgencyClass}">
                         <div class="transit-route">${getRouteBadge(dep.route_number)}</div>
